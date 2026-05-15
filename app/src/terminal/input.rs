@@ -3286,6 +3286,7 @@ impl Input {
                 &buffer_model,
                 cli_subagent_controller.clone(),
                 &inline_terminal_menu_positioner,
+                ambient_agent_view_model.clone(),
                 ctx,
             )
         });
@@ -4451,29 +4452,46 @@ impl Input {
                 selected_tab,
                 set_as_default,
             } => {
-                let profile_id = *AIExecutionProfilesModel::as_ref(ctx)
-                    .active_profile(Some(self.terminal_view_id), ctx)
-                    .id();
-
-                match selected_tab {
-                    InlineModelSelectorTab::BaseAgent => {
-                        LLMPreferences::handle(ctx).update(ctx, |preferences, ctx| {
-                            preferences.update_preferred_agent_mode_llm(
-                                id,
-                                self.terminal_view_id,
-                                ctx,
-                            );
-                        });
-                        if *set_as_default {
+                // For 3P harness runs, write to the ambient model's harness_model_id
+                // instead of updating LLMPreferences.
+                if let Some(ambient_model) = self
+                    .ambient_agent_view_model()
+                    .filter(|m| {
+                        !matches!(
+                            m.as_ref(ctx).selected_harness(),
+                            warp_cli::agent::Harness::Oz | warp_cli::agent::Harness::Unknown
+                        )
+                    })
+                    .cloned()
+                {
+                    let harness_id = (!id.to_string().is_empty()).then(|| id.to_string());
+                    ambient_model.update(ctx, |model, ctx| {
+                        model.set_harness_model_id(harness_id, ctx);
+                    });
+                } else {
+                    let profile_id = *AIExecutionProfilesModel::as_ref(ctx)
+                        .active_profile(Some(self.terminal_view_id), ctx)
+                        .id();
+                    match selected_tab {
+                        InlineModelSelectorTab::BaseAgent => {
+                            LLMPreferences::handle(ctx).update(ctx, |preferences, ctx| {
+                                preferences.update_preferred_agent_mode_llm(
+                                    id,
+                                    self.terminal_view_id,
+                                    ctx,
+                                );
+                            });
+                            if *set_as_default {
+                                AIExecutionProfilesModel::handle(ctx).update(ctx, |profiles, ctx| {
+                                    profiles.set_base_model(profile_id, Some(id.clone()), ctx);
+                                });
+                            }
+                        }
+                        InlineModelSelectorTab::FullTerminalUse => {
                             AIExecutionProfilesModel::handle(ctx).update(ctx, |profiles, ctx| {
-                                profiles.set_base_model(profile_id, Some(id.clone()), ctx);
+                                profiles.set_cli_agent_model(profile_id, Some(id.clone()), ctx);
                             });
                         }
-                    }
-                    InlineModelSelectorTab::FullTerminalUse => {
-                        AIExecutionProfilesModel::handle(ctx).update(ctx, |profiles, ctx| {
-                            profiles.set_cli_agent_model(profile_id, Some(id.clone()), ctx);
-                        });
                     }
                 }
                 // Accept path: close the model selector.
