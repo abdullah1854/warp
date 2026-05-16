@@ -61,6 +61,7 @@ const SEARCH_FOOTER_TOP_MARGIN: f32 = 4.;
 const SEARCH_PLACEHOLDER_TEXT: &str = "Search models";
 
 const BUTTON_TOOLTIP: &str = "Choose agent model";
+const BUTTON_TOOLTIP_LOCKED: &str = "Model selection is locked when restarting a cloud run";
 
 const NO_RESULTS_LABEL: &str = "No results";
 
@@ -214,6 +215,11 @@ impl ModelSelector {
                     me.refresh_button(ctx);
                     me.refresh_menu(ctx);
                 }
+                AmbientAgentViewModelEvent::FollowupSessionReady { .. }
+                | AmbientAgentViewModelEvent::SessionReady { .. }
+                | AmbientAgentViewModelEvent::FollowupDispatched => {
+                    me.refresh_button(ctx);
+                }
                 _ => {}
             });
         }
@@ -353,7 +359,25 @@ impl ModelSelector {
         }
     }
 
+    /// The model selector is locked when either:
+    /// - The session has ended and the user is composing a follow-up (all harnesses),
+    ///   because the server inherits the original task's config for follow-up executions.
+    /// - A non-Oz cloud run has been spawned (live or ended), because changing the
+    ///   harness model locally has no effect on the running or subsequent session.
+    fn is_locked(&self, app: &AppContext) -> bool {
+        self.ambient_agent_model.as_ref().is_some_and(|m| {
+            let model = m.as_ref(app);
+            model.is_ready_for_cloud_followup_prompt()
+                || (model.task_id().is_some()
+                    && !matches!(
+                        model.selected_harness(),
+                        Harness::Oz | Harness::Unknown
+                    ))
+        })
+    }
+
     fn refresh_button(&mut self, ctx: &mut ViewContext<Self>) {
+        let locked = self.is_locked(ctx);
         let active_label = match self.active_harness(ctx) {
             Some(harness) if !matches!(harness, Harness::Oz | Harness::Unknown) => self
                 .resolved_harness_selection(harness, ctx)
@@ -375,6 +399,15 @@ impl ModelSelector {
         };
         self.button.update(ctx, |button, ctx| {
             button.set_label(active_label, ctx);
+            button.set_disabled(locked, ctx);
+            button.set_tooltip(
+                Some(if locked {
+                    BUTTON_TOOLTIP_LOCKED
+                } else {
+                    BUTTON_TOOLTIP
+                }),
+                ctx,
+            );
         });
     }
 
@@ -573,6 +606,9 @@ impl TypedActionView for ModelSelector {
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
             ModelSelectorAction::ToggleMenu => {
+                if self.is_locked(ctx) {
+                    return;
+                }
                 let new_state = !self.is_menu_open;
                 self.set_menu_visibility(new_state, ctx);
             }

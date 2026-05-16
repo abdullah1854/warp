@@ -14,7 +14,6 @@ use warpui::{
 use crate::ai::blocklist::agent_view::AgentViewController;
 use crate::ai::blocklist::block::cli_controller::{CLISubagentController, CLISubagentEvent};
 use crate::ai::blocklist::{BlocklistAIHistoryEvent, BlocklistAIHistoryModel};
-use crate::ai::harness_availability::{HarnessAvailabilityEvent, HarnessAvailabilityModel};
 use crate::ai::llms::{LLMId, LLMPreferences, LLMPreferencesEvent};
 use crate::features::FeatureFlag;
 use crate::search::data_source::{Query, QueryFilter};
@@ -29,7 +28,6 @@ use crate::terminal::input::models::data_source::{AcceptModel, ModelSelectorData
 use crate::terminal::input::suggestions_mode_model::{
     InputSuggestionsModeEvent, InputSuggestionsModeModel,
 };
-use crate::terminal::view::ambient_agent::{AmbientAgentViewModel, AmbientAgentViewModelEvent};
 use crate::ui_components::icons::Icon;
 use crate::view_components::action_button::{ActionButton, ActionButtonTheme, ButtonSize};
 use crate::view_components::alert::{Alert, AlertConfig};
@@ -107,11 +105,9 @@ pub struct InlineModelSelectorView {
     /// Controls whether or not we should filter the contents of the menu
     /// based on the contents of the input.
     filter_results_by_input: bool,
-    ambient_agent_view_model: Option<ModelHandle<AmbientAgentViewModel>>,
 }
 
 impl InlineModelSelectorView {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         terminal_view_id: EntityId,
         suggestions_mode_model: ModelHandle<InputSuggestionsModeModel>,
@@ -119,12 +115,9 @@ impl InlineModelSelectorView {
         input_buffer_model: &ModelHandle<InputBufferModel>,
         cli_subagent_controller: ModelHandle<CLISubagentController>,
         positioner: &ModelHandle<InlineMenuPositioner>,
-        ambient_agent_view_model: Option<ModelHandle<AmbientAgentViewModel>>,
         ctx: &mut ViewContext<Self>,
     ) -> Self {
-        let ambient_model_for_ds = ambient_agent_view_model.clone();
-        let data_source =
-            ctx.add_model(|_| ModelSelectorDataSource::new(terminal_view_id, ambient_model_for_ds));
+        let data_source = ctx.add_model(|_| ModelSelectorDataSource::new(terminal_view_id));
 
         let tab_configs = TAB_CONFIGS.clone();
         let initial_filters = tab_configs
@@ -349,41 +342,6 @@ impl InlineModelSelectorView {
             },
         );
 
-        if let Some(ambient_model) = ambient_agent_view_model.as_ref() {
-            ctx.subscribe_to_model(ambient_model, |me, _, event, ctx| match event {
-                AmbientAgentViewModelEvent::HarnessSelected
-                | AmbientAgentViewModelEvent::HarnessModelSelected => {
-                    if me
-                        .suggestions_mode_model
-                        .as_ref(ctx)
-                        .is_inline_model_selector()
-                    {
-                        me.rerun_query(ctx);
-                    }
-                }
-                _ => {}
-            });
-        }
-
-        ctx.subscribe_to_model(
-            &HarnessAvailabilityModel::handle(ctx),
-            |me, _, event, ctx| match event {
-                HarnessAvailabilityEvent::Changed => {
-                    if me
-                        .suggestions_mode_model
-                        .as_ref(ctx)
-                        .is_inline_model_selector()
-                    {
-                        me.rerun_query(ctx);
-                    }
-                }
-                HarnessAvailabilityEvent::AuthSecretsLoaded
-                | HarnessAvailabilityEvent::AuthSecretCreated { .. }
-                | HarnessAvailabilityEvent::AuthSecretCreationFailed { .. }
-                | HarnessAvailabilityEvent::AuthSecretsFetchFailed => {}
-            },
-        );
-
         ctx.subscribe_to_model(&mixer, |me, _, event, ctx| {
             let SearchMixerEvent::ResultsChanged = event;
 
@@ -439,7 +397,6 @@ impl InlineModelSelectorView {
             terminal_view_id,
             selection_before_tab_switch: None,
             filter_results_by_input: true,
-            ambient_agent_view_model,
         }
     }
 
@@ -457,21 +414,6 @@ impl InlineModelSelectorView {
     }
 
     fn active_model_id_for_current_tab(&self, ctx: &ViewContext<Self>) -> LLMId {
-        // For 3P harness runs, the active model lives on the ambient view model.
-        if let Some(ambient) = self.ambient_agent_view_model.as_ref() {
-            let harness = ambient.as_ref(ctx).selected_harness();
-            if !matches!(
-                harness,
-                warp_cli::agent::Harness::Oz | warp_cli::agent::Harness::Unknown
-            ) {
-                return ambient
-                    .as_ref(ctx)
-                    .selected_harness_model_id()
-                    .map(|s| LLMId::from(s.to_owned()))
-                    .unwrap_or_else(|| LLMId::from(String::new()));
-            }
-        }
-
         let llm_preferences = LLMPreferences::as_ref(ctx);
         match self.active_tab(ctx) {
             InlineModelSelectorTab::BaseAgent => llm_preferences

@@ -2,7 +2,6 @@ use fuzzy_match::{match_indices_case_insensitive, FuzzyMatchResult};
 use itertools::Itertools;
 use markdown_parser::{FormattedText, FormattedTextFragment, FormattedTextLine};
 use ordered_float::OrderedFloat;
-use warp_cli::agent::Harness;
 use warp_core::ui::appearance::Appearance;
 use warp_core::ui::icons::Icon;
 use warp_core::ui::theme::color::internal_colors;
@@ -16,11 +15,9 @@ use warpui::platform::Cursor;
 use warpui::text_layout::ClipConfig;
 use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
-use warpui::{AppContext, Element, Entity, EntityId, ModelHandle, SingletonEntity as _};
+use warpui::{AppContext, Element, Entity, EntityId, SingletonEntity as _};
 
 use crate::ai::execution_profiles::model_menu_items::is_auto;
-use crate::ai::harness_availability::HarnessAvailabilityModel;
-use crate::ai::harness_display;
 use crate::ai::llms::{
     is_using_api_key_for_provider, DisableReason, LLMId, LLMInfo, LLMPreferences, LLMProvider,
     LLMSpec,
@@ -37,7 +34,6 @@ use crate::terminal::input::inline_menu::{
 };
 use crate::terminal::input::inline_menu::{styles as inline_styles, DetailsRenderConfig};
 use crate::terminal::input::message_bar::{Message, MessageItem};
-use crate::terminal::view::ambient_agent::AmbientAgentViewModel;
 use crate::workspace::WorkspaceAction;
 use crate::workspaces::user_workspaces::UserWorkspaces;
 use warpui::keymap::Keystroke;
@@ -135,25 +131,11 @@ fn model_specs_width(app: &AppContext) -> f32 {
 
 pub struct ModelSelectorDataSource {
     terminal_view_id: EntityId,
-    ambient_agent_view_model: Option<ModelHandle<AmbientAgentViewModel>>,
 }
 
 impl ModelSelectorDataSource {
-    pub fn new(
-        terminal_view_id: EntityId,
-        ambient_agent_view_model: Option<ModelHandle<AmbientAgentViewModel>>,
-    ) -> Self {
-        Self {
-            terminal_view_id,
-            ambient_agent_view_model,
-        }
-    }
-
-    fn active_third_party_harness(&self, app: &AppContext) -> Option<Harness> {
-        self.ambient_agent_view_model
-            .as_ref()
-            .map(|m| m.as_ref(app).selected_harness())
-            .filter(|h| !matches!(h, Harness::Oz | Harness::Unknown))
+    pub fn new(terminal_view_id: EntityId) -> Self {
+        Self { terminal_view_id }
     }
 
     fn order_model_choices<'a>(
@@ -182,65 +164,6 @@ impl ModelSelectorDataSource {
     }
 }
 
-impl ModelSelectorDataSource {
-    fn run_harness_query(
-        &self,
-        harness: Harness,
-        query: &Query,
-        app: &AppContext,
-    ) -> Result<Vec<QueryResult<AcceptModel>>, DataSourceRunErrorWrapper> {
-        let active_model_id: LLMId = self
-            .ambient_agent_view_model
-            .as_ref()
-            .and_then(|m| m.as_ref(app).selected_harness_model_id().map(str::to_owned))
-            .unwrap_or_default()
-            .into();
-        let icon = harness_display::icon_for(harness).into();
-
-        let mut items: Vec<ModelSearchItem> = Vec::new();
-
-        // "Default model" entry (empty model_id).
-        items.push(ModelSearchItem::harness_model(
-            LLMId::from(String::new()),
-            "Default model".to_string(),
-            icon,
-            &active_model_id,
-        ));
-
-        if let Some(models) = HarnessAvailabilityModel::as_ref(app).models_for(harness) {
-            for model in models {
-                items.push(ModelSearchItem::harness_model(
-                    LLMId::from(model.id.clone()),
-                    model.display_name.clone(),
-                    icon,
-                    &active_model_id,
-                ));
-            }
-        }
-
-        let query_text = query.text.trim().to_lowercase();
-        if query_text.is_empty() {
-            return Ok(items.into_iter().map(QueryResult::from).collect());
-        }
-
-        Ok(items
-            .into_iter()
-            .filter_map(|mut item| {
-                let match_result = match_indices_case_insensitive(
-                    item.display_text.to_lowercase().as_str(),
-                    query_text.as_str(),
-                )?;
-                if query_text.len() > 1 && match_result.score < 10 {
-                    return None;
-                }
-                item.name_match_result = Some(match_result.clone());
-                item.score = OrderedFloat(match_result.score as f64);
-                Some(QueryResult::from(item))
-            })
-            .collect())
-    }
-}
-
 impl SyncDataSource for ModelSelectorDataSource {
     type Action = AcceptModel;
 
@@ -249,11 +172,6 @@ impl SyncDataSource for ModelSelectorDataSource {
         query: &Query,
         app: &AppContext,
     ) -> Result<Vec<QueryResult<Self::Action>>, DataSourceRunErrorWrapper> {
-        // When a third-party harness is active, show its model catalog instead of Oz models.
-        if let Some(harness) = self.active_third_party_harness(app) {
-            return self.run_harness_query(harness, query, app);
-        }
-
         let llm_preferences = LLMPreferences::as_ref(app);
         let is_full_terminal = query.filters.contains(&QueryFilter::FullTerminalUseModels);
 
@@ -359,29 +277,6 @@ impl ModelSearchItem {
             manage_api_key_mouse_state: Default::default(),
             reasoning_level: llm.reasoning_level(),
             discount_percentage: llm.discount_percentage,
-        }
-    }
-
-    fn harness_model(
-        id: LLMId,
-        display_name: String,
-        provider_icon: Option<Icon>,
-        active_id: &LLMId,
-    ) -> Self {
-        Self {
-            is_selected: id == *active_id,
-            id,
-            provider: LLMProvider::Unknown,
-            spec: None,
-            provider_icon,
-            display_text: display_name,
-            is_custom_endpoint: false,
-            disable_reason: None,
-            name_match_result: None,
-            score: OrderedFloat(f64::MIN),
-            manage_api_key_mouse_state: Default::default(),
-            reasoning_level: None,
-            discount_percentage: None,
         }
     }
 
