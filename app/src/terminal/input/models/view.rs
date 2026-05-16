@@ -16,7 +16,6 @@ use crate::ai::blocklist::block::cli_controller::{CLISubagentController, CLISuba
 use crate::ai::blocklist::{BlocklistAIHistoryEvent, BlocklistAIHistoryModel};
 use crate::ai::harness_availability::{HarnessAvailabilityEvent, HarnessAvailabilityModel};
 use crate::ai::llms::{LLMId, LLMPreferences, LLMPreferencesEvent};
-use crate::terminal::view::ambient_agent::{AmbientAgentViewModel, AmbientAgentViewModelEvent};
 use crate::features::FeatureFlag;
 use crate::search::data_source::{Query, QueryFilter};
 use crate::search::mixer::{SearchMixer, SearchMixerEvent};
@@ -30,6 +29,7 @@ use crate::terminal::input::models::data_source::{AcceptModel, ModelSelectorData
 use crate::terminal::input::suggestions_mode_model::{
     InputSuggestionsModeEvent, InputSuggestionsModeModel,
 };
+use crate::terminal::view::ambient_agent::{AmbientAgentViewModel, AmbientAgentViewModelEvent};
 use crate::ui_components::icons::Icon;
 use crate::view_components::action_button::{ActionButton, ActionButtonTheme, ButtonSize};
 use crate::view_components::alert::{Alert, AlertConfig};
@@ -111,6 +111,7 @@ pub struct InlineModelSelectorView {
 }
 
 impl InlineModelSelectorView {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         terminal_view_id: EntityId,
         suggestions_mode_model: ModelHandle<InputSuggestionsModeModel>,
@@ -122,9 +123,8 @@ impl InlineModelSelectorView {
         ctx: &mut ViewContext<Self>,
     ) -> Self {
         let ambient_model_for_ds = ambient_agent_view_model.clone();
-        let data_source = ctx.add_model(|_| {
-            ModelSelectorDataSource::new(terminal_view_id, ambient_model_for_ds)
-        });
+        let data_source =
+            ctx.add_model(|_| ModelSelectorDataSource::new(terminal_view_id, ambient_model_for_ds));
 
         let tab_configs = TAB_CONFIGS.clone();
         let initial_filters = tab_configs
@@ -460,8 +460,10 @@ impl InlineModelSelectorView {
         // For 3P harness runs, the active model lives on the ambient view model.
         if let Some(ambient) = self.ambient_agent_view_model.as_ref() {
             let harness = ambient.as_ref(ctx).selected_harness();
-            if !matches!(harness, warp_cli::agent::Harness::Oz | warp_cli::agent::Harness::Unknown)
-            {
+            if !matches!(
+                harness,
+                warp_cli::agent::Harness::Oz | warp_cli::agent::Harness::Unknown
+            ) {
                 return ambient
                     .as_ref(ctx)
                     .selected_harness_model_id()

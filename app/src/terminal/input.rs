@@ -4482,9 +4482,12 @@ impl Input {
                                 );
                             });
                             if *set_as_default {
-                                AIExecutionProfilesModel::handle(ctx).update(ctx, |profiles, ctx| {
-                                    profiles.set_base_model(profile_id, Some(id.clone()), ctx);
-                                });
+                                AIExecutionProfilesModel::handle(ctx).update(
+                                    ctx,
+                                    |profiles, ctx| {
+                                        profiles.set_base_model(profile_id, Some(id.clone()), ctx);
+                                    },
+                                );
                             }
                         }
                         InlineModelSelectorTab::FullTerminalUse => {
