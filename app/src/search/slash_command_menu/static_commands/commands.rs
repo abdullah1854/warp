@@ -418,6 +418,31 @@ pub static COMPACT_AND: LazyLock<StaticCommand> = LazyLock::new(|| StaticCommand
     argument: Some(Argument::optional().with_hint_text("<prompt to send after compaction>")),
 });
 
+/// Personal fork feature: one-click beautiful session journal summary.
+pub static SESSION_SUMMARY: LazyLock<StaticCommand> = LazyLock::new(|| {
+    StaticCommand {
+    name: "/summarize-session",
+    description: "Generate beautiful structured markdown journal summary of the full terminal session (commands + AI activity + todos)",
+    icon_path: "bundled/svg/history.svg",
+    availability: Availability::AI_ENABLED | Availability::NOT_CLOUD_AGENT,
+    auto_enter_ai_mode: true,
+    argument: Some(
+        Argument::optional().with_hint_text("<optional focus, e.g. the auth bug debugging>"),
+    ),
+}
+});
+
+/// Personal fork: send the most recent failed command in the pane to the agent
+/// for root-cause diagnosis and ranked fix proposals.
+pub static EXPLAIN_LAST_ERROR: LazyLock<StaticCommand> = LazyLock::new(|| StaticCommand {
+    name: "/explain-last-error",
+    description: "Send the last failed command (output + exit) to the agent for diagnosis",
+    icon_path: "bundled/svg/bug.svg",
+    availability: Availability::AI_ENABLED | Availability::NOT_CLOUD_AGENT,
+    auto_enter_ai_mode: true,
+    argument: None,
+});
+
 pub static QUEUE: LazyLock<StaticCommand> = LazyLock::new(|| StaticCommand {
     name: "/queue",
     description: "Queue a prompt to send after the agent finishes responding",
@@ -677,6 +702,11 @@ fn all_commands() -> Vec<StaticCommand> {
         commands.push(COMPACT.clone());
         commands.push(COMPACT_AND.clone());
     }
+
+    // Personal fork: always available session summary generator (Rec #10)
+    commands.push(SESSION_SUMMARY.clone());
+    // Personal fork: always available last-error diagnoser
+    commands.push(EXPLAIN_LAST_ERROR.clone());
 
     if FeatureFlag::QueueSlashCommand.is_enabled() {
         commands.push(QUEUE.clone());

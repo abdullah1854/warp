@@ -1180,6 +1180,7 @@ fn save_pane_state(
                 active_conversation_id: terminal_snapshot
                     .active_conversation_id
                     .map(|id| id.to_string()),
+                pinned_blocks: terminal_snapshot.pinned_block_snapshots_json.clone(),
             };
 
             diesel::insert_into(schema::terminal_panes::dsl::terminal_panes)
@@ -2488,6 +2489,7 @@ fn read_node(conn: &mut SqliteConnection, node: model::PaneNode) -> Result<PaneN
                         active_profile_id,
                         conversation_ids_to_restore,
                         active_conversation_id,
+                        pinned_block_snapshots_json: terminal_pane.pinned_blocks,
                     })
                 }
                 NOTEBOOK_PANE_KIND => {

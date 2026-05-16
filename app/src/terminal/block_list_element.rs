@@ -1,5 +1,5 @@
 use crate::ai::blocklist::agent_view::{agent_view_bg_fill, AgentViewState};
-use crate::ai::blocklist::{ai_brand_color, ATTACH_AS_AGENT_MODE_CONTEXT_TEXT};
+use crate::ai::blocklist::{ai_brand_color, error_color, ATTACH_AS_AGENT_MODE_CONTEXT_TEXT};
 use crate::ai_assistant::{AI_ASSISTANT_SVG_PATH, ASK_AI_ASSISTANT_TEXT};
 use crate::appearance::Appearance;
 use crate::drive::settings::WarpDriveSettings;
@@ -11,7 +11,7 @@ use crate::settings::{
 use crate::terminal::alt_screen::{should_intercept_mouse, should_intercept_scroll};
 use crate::terminal::block_list_viewport::AutoscrollBehavior;
 use crate::terminal::cli_agent_sessions::{
-    codex_output::{classify_codex_output_line, CodexOutputLineRole},
+    codex_output::{classify_cli_agent_output_line, CodexOutputLineRole},
     CLIAgentSessionsModel,
 };
 use crate::terminal::input::inline_menu::InlineMenuPositioner;
@@ -26,7 +26,7 @@ use crate::terminal::view::TerminalAction;
 use crate::terminal::{grid_renderer, SizeInfo};
 use crate::themes::theme::{Fill, WarpTheme};
 use crate::ui_components::{self, icons as UIIcon};
-use crate::util::color::{coloru_with_opacity, Opacity};
+use crate::util::color::{coloru_with_opacity, ContrastingColor, MinimumAllowedContrast, Opacity};
 use enum_iterator::Sequence;
 use itertools::Itertools;
 use parking_lot::FairMutex;
@@ -143,6 +143,14 @@ impl Default for SelectionBorderWidth {
 const SHARED_SESSION_PARTICIPANT_SELECTION_BORDER_WIDTH: f32 = 1.5;
 
 const SNACKBAR_HOVER_OPACITY: Opacity = 60;
+
+/// Width (in pixels) of the subtle left accent bar that indicates the command family
+/// (e.g. git, cargo, docker, npm, python, k8s). Provides instant visual "DNA" scanning
+/// of long terminal sessions. Matches the 3px Border::left style used for AI user bubbles.
+pub(crate) const COMMAND_FAMILY_ACCENT_WIDTH: f32 = 3.;
+
+/// Opacity percent for the command family accent (low so it stays calm and premium).
+pub(crate) const COMMAND_FAMILY_ACCENT_OPACITY: u8 = 28;
 
 // If the header is more than SNACKBAR_HEADER_MAX_RATIO percent of the entire
 // grid height, we disable the "sticky" behavior and have the block scroll normally.
@@ -651,6 +659,7 @@ pub struct BlockListElement {
     snackbar_toggle_button: Option<Box<dyn Element>>,
     ask_ai_assistant_button: Option<Box<dyn Element>>,
     save_as_workflow_button: Option<Box<dyn Element>>,
+    retry_button: Option<Box<dyn Element>>,
     restored_session_separator: Option<Box<dyn Element>>,
     inline_banners: HashMap<InlineBannerId, Box<dyn Element>>,
     /// Subshell separators are similar to banners, except they are smaller and only meant to show
@@ -874,6 +883,7 @@ pub struct BlockListMouseStates {
     pub overflow_menu_button_mouse_state: MouseStateHandle,
     pub ai_assistant_button_mouse_state: MouseStateHandle,
     pub save_as_workflow_button_mouse_state: MouseStateHandle,
+    pub retry_button_mouse_state: MouseStateHandle,
     pub filter_mouse_states: HashMap<BlockIndex, MouseStateHandle>,
     pub snackbar_toggle_button_mouse_state: MouseStateHandle,
 }
@@ -942,6 +952,7 @@ impl BlockListElement {
             overflow_menu_button: None,
             ask_ai_assistant_button: None,
             save_as_workflow_button: None,
+            retry_button: None,
             snackbar_toggle_button: None,
             restored_session_separator: None,
             inline_banners,
@@ -1273,6 +1284,57 @@ impl BlockListElement {
             };
 
             self.save_as_workflow_button = Some(element);
+        }
+
+        // Recommendation #2: Retry pill on hover for failed blocks. Reinputs the hovered block's
+        // command directly so it does not depend on block selection state.
+        // Always reset first so that hovering a successful block after a failed one does not
+        // leave a stale retry pill (with captured old block_index/tooltip) painted on the
+        // current header. Only set for the *current* hovered failed block.
+        self.retry_button = None;
+        if let Some(block) = model.block_list().block_at(block_index) {
+            if block.has_failed() {
+                let exit_code_val = block.exit_code().value();
+                let tooltip_label = format!("Re-run this command (exited {})", exit_code_val);
+                let text_color = error_color(&self.warp_theme);
+                let pill_text = if exit_code_val.abs() < 10 {
+                    format!("↻ {}", exit_code_val)
+                } else {
+                    "↻ Retry".to_string()
+                };
+                let pill_container = Container::new(
+                    Text::new_inline(pill_text, self.ui_font_family, 10.0)
+                        .with_style(Properties::default().weight(Weight::Medium))
+                        .with_color(text_color)
+                        .finish(),
+                )
+                .with_background(Fill::Solid(coloru_with_opacity(
+                    error_color(&self.warp_theme),
+                    35,
+                )))
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+                .with_padding_left(5.)
+                .with_padding_right(5.)
+                .with_padding_top(2.)
+                .with_padding_bottom(2.);
+
+                let element = render_hoverable_block_button(
+                    pill_container,
+                    Some(ToolbeltButtonTooltip {
+                        label: tooltip_label,
+                        tool_tip_below_button: should_render_tooltip_below_button,
+                    }),
+                    false,
+                    true,
+                    self.mouse_states.retry_button_mouse_state.clone(),
+                    &self.warp_theme,
+                    &self.ui_builder,
+                    move |ctx: &mut EventContext, _, _| {
+                        ctx.dispatch_typed_action(TerminalAction::ReinputCommandBlock(block_index));
+                    },
+                );
+                self.retry_button = Some(element);
+            }
         }
 
         self
@@ -2361,6 +2423,159 @@ impl BlockListElement {
         Some(())
     }
 
+    /// Returns the first "command token" (executable) from a block's command string.
+    /// Skips common wrappers (sudo, time, etc.) and extracts basename from paths.
+    /// Pure function for command family classification.
+    pub(crate) fn first_command_token(command: &str) -> Option<String> {
+        let s = command.trim();
+        if s.is_empty() {
+            return None;
+        }
+        // Take first line (commands are rarely multiline in header)
+        let first_line = s.lines().next().unwrap_or(s);
+        let mut tokens = first_line.split_whitespace();
+        let mut token = tokens.next()?;
+
+        // Skip wrapper commands; the real cmd follows
+        let skip = [
+            "sudo", "env", "nohup", "time", "nice", "stdbuf", "command", "exec", "strace",
+        ];
+        while skip.contains(&token) {
+            if let Some(next) = tokens.next() {
+                token = next;
+            } else {
+                return None;
+            }
+        }
+
+        // Basename for absolute/relative paths: /bin/ls or ./build.sh -> ls / build
+        if let Some(basename) = token.rsplit(['/', '\\']).next() {
+            if !basename.is_empty() {
+                token = basename;
+            }
+        }
+
+        // Strip common script extensions for family matching (script.py -> python family via py? but keep simple)
+        let clean = token
+            .strip_suffix(".sh")
+            .or_else(|| token.strip_suffix(".py"))
+            .or_else(|| token.strip_suffix(".rb"))
+            .or_else(|| token.strip_suffix(".pl"))
+            .unwrap_or(token);
+
+        if clean.is_empty() {
+            None
+        } else {
+            Some(clean.to_string())
+        }
+    }
+
+    /// Maps a command token to a nice theme-derived accent color for the left bar.
+    /// Small curated set of families for high visual impact without noise.
+    /// Uses AnsiColorIdentifier so it adapts to terminal theme (light/dark).
+    pub(crate) fn command_family_accent_color(command: &str, theme: &WarpTheme) -> Option<ColorU> {
+        let token = Self::first_command_token(command)?;
+
+        let ansi = if token.starts_with("git")
+            || token == "gh"
+            || token.starts_with("git-")
+            || token == "tig"
+        {
+            AnsiColorIdentifier::Cyan
+        } else if token.starts_with("cargo")
+            || token == "rustc"
+            || token == "rustup"
+            || token.starts_with("cargo-")
+        {
+            AnsiColorIdentifier::Red
+        } else if token.starts_with("docker") || token == "podman" || token.starts_with("nerdctl") {
+            AnsiColorIdentifier::Blue
+        } else if token.starts_with("kubectl")
+            || token == "k"
+            || token.starts_with("kube")
+            || token == "helm"
+            || token == "k9s"
+            || token == "minikube"
+            || token == "kind"
+        {
+            AnsiColorIdentifier::Magenta
+        } else if token == "npm"
+            || token == "pnpm"
+            || token == "yarn"
+            || token == "bun"
+            || token == "node"
+        {
+            AnsiColorIdentifier::Yellow
+        } else if token.starts_with("python")
+            || token == "pip"
+            || token == "poetry"
+            || token == "py"
+            || token == "pipenv"
+        {
+            AnsiColorIdentifier::Green
+        } else if token == "go" || token.starts_with("go-") || token == "gofmt" {
+            AnsiColorIdentifier::Cyan
+        } else if token == "make"
+            || token.starts_with("cmake")
+            || token == "ninja"
+            || token == "bazel"
+        {
+            AnsiColorIdentifier::White
+        } else if token.starts_with("aws")
+            || token == "gcloud"
+            || token == "az"
+            || token == "terraform"
+            || token == "pulumi"
+        {
+            AnsiColorIdentifier::Blue
+        } else if token == "ssh" || token == "scp" || token == "rsync" {
+            AnsiColorIdentifier::Yellow
+        } else if token == "curl"
+            || token == "wget"
+            || token == "http"
+            || token.starts_with("ls")
+            || token == "find"
+            || token == "grep"
+            || token == "rg"
+            || token == "fd"
+        {
+            AnsiColorIdentifier::Green
+        } else {
+            // Fork DNA fallback: deterministic FNV-1a hash → ANSI palette index.
+            // Every command gets a left-accent stripe; same command always same color
+            // (builds spatial memory across long sessions). Skip 1-char tokens.
+            if token.len() <= 1 {
+                return None;
+            }
+            Self::dna_fallback_palette_color(&token)
+        };
+
+        let c = ansi.to_ansi_color(&theme.terminal_colors().normal);
+        Some(c.into())
+    }
+
+    /// Hash-based fallback color for commands outside the curated family list.
+    /// Returns one of 7 ANSI hues, deterministic per token.
+    fn dna_fallback_palette_color(token: &str) -> AnsiColorIdentifier {
+        const FNV_OFFSET: u32 = 0x811c9dc5;
+        const FNV_PRIME: u32 = 0x01000193;
+        let mut h: u32 = FNV_OFFSET;
+        for b in token.bytes() {
+            h ^= b as u32;
+            h = h.wrapping_mul(FNV_PRIME);
+        }
+        const PALETTE: [AnsiColorIdentifier; 7] = [
+            AnsiColorIdentifier::Cyan,
+            AnsiColorIdentifier::Yellow,
+            AnsiColorIdentifier::Green,
+            AnsiColorIdentifier::Magenta,
+            AnsiColorIdentifier::Blue,
+            AnsiColorIdentifier::Red,
+            AnsiColorIdentifier::White,
+        ];
+        PALETTE[(h % 7) as usize]
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_block_background(
         cell_size: Vector2F,
@@ -2388,6 +2603,30 @@ impl BlockListElement {
                 .with_background(warp_theme.restored_blocks_overlay());
         }
 
+        // Subtle command-family left accent bar (3px, low opacity) for every regular
+        // terminal command block. Gives the session "DNA" for instant visual scanning
+        // across git/cargo/docker/npm/python/k8s/etc blocks. Drawn first so that
+        // special stripes (subshell gray, failed red, AI context) overpaint the left 3px.
+        // Skips background blocks (no command). Always visible but calm (28% opacity).
+        // Uses existing AnsiColorIdentifier + coloru_with_opacity + WarpTheme for consistency
+        // with AI brand colors and other accents. Minimal addition, no refactor.
+        if !block.is_background() {
+            if let Some(family_color) =
+                Self::command_family_accent_color(&block.command_to_string(), warp_theme)
+            {
+                let accent_fill = Fill::Solid(coloru_with_opacity(
+                    family_color,
+                    COMMAND_FAMILY_ACCENT_OPACITY,
+                ));
+                ctx.scene
+                    .draw_rect_with_hit_recording(RectF::new(
+                        grid_origin,
+                        Vector2F::new(COMMAND_FAMILY_ACCENT_WIDTH, block_height),
+                    ))
+                    .with_background(accent_fill);
+            }
+        }
+
         // Update the background for the current active long running command when the inline agent view is active.
         if agent_view_state.is_inline() && block.is_active_and_long_running() {
             ctx.scene
@@ -2398,31 +2637,39 @@ impl BlockListElement {
                 .with_background(agent_view_bg_fill(app));
         }
 
-        let mut did_render_ai_stripe = false;
         if !FeatureFlag::AgentView.is_enabled() {
             if let Some(ai_context_stripe_color) =
                 ai_render_context.context_color_for_block(block, warp_theme)
             {
                 draw_flag_pole(grid_origin, block_height, ai_context_stripe_color, ctx);
-                did_render_ai_stripe = true;
             }
         }
 
         if block.has_failed() {
+            // Stronger, beautiful failed-command treatment (Rec #2):
+            // - Very subtle red warning wash (very low opacity, premium & non-distracting)
+            // - Always thicker (6.5px) distinctly colored left accent bar in warning red
+            //   (adapts via error_color + ansi red; works in light/dark; unmistakable)
+            // - Eyes go straight to problems while staying calm. Coexists with command-family
+            //   accents (overpaints the left edge) and AI stripes.
             ctx.scene
                 .draw_rect_with_hit_recording(RectF::new(
                     grid_origin,
                     Vector2F::new(bounds.width(), block_height),
                 ))
-                .with_background(warp_theme.failed_block_color().with_opacity(10));
+                .with_background(warp_theme.failed_block_color().with_opacity(12));
 
-            if !is_selected_by_anyone && !did_render_ai_stripe {
-                draw_flag_pole(
-                    grid_origin,
-                    block_height,
-                    warp_theme.failed_block_color(),
-                    ctx,
-                );
+            if !is_selected_by_anyone {
+                // Thicker left accent (6.5px vs standard 5px LEFT_STRIPE_WIDTH), using error red.
+                // Drawn after AI stripe so failure marker wins on left edge.
+                let failed_accent_width: f32 = 6.5;
+                let failed_accent_color = error_color(warp_theme);
+                ctx.scene
+                    .draw_rect_with_hit_recording(RectF::new(
+                        grid_origin,
+                        Vector2F::new(failed_accent_width, block_height),
+                    ))
+                    .with_background(failed_accent_color);
             }
         }
 
@@ -2466,23 +2713,26 @@ impl BlockListElement {
         rect.with_background(block_grid_params.grid_render_params.warp_theme.outline());
     }
 
-    fn should_render_codex_output_roles(
+    fn cli_agent_output_marker_context(
         block: &Block,
         terminal_view_id: EntityId,
         app: &AppContext,
-    ) -> bool {
-        let has_codex_session = CLIAgentSessionsModel::as_ref(app)
-            .session(terminal_view_id)
-            .is_some_and(|session| session.agent == CLIAgent::Codex);
-        if !has_codex_session {
-            return false;
-        }
+    ) -> Option<(CLIAgent, bool)> {
+        let session = CLIAgentSessionsModel::as_ref(app).session(terminal_view_id)?;
+        let command = block.command_to_string();
+        let first_token = Self::first_command_token(&command);
+        let command_matches_session = CLIAgent::detect(command.as_str(), None, None, app)
+            == Some(session.agent)
+            || session
+                .custom_command_prefix
+                .as_deref()
+                .zip(first_token.as_deref())
+                .is_some_and(|(prefix, token)| prefix == token);
 
-        CLIAgent::detect(block.command_to_string().as_str(), None, None, app)
-            == Some(CLIAgent::Codex)
+        Some((session.agent, command_matches_session))
     }
 
-    fn draw_codex_output_role_markers(
+    fn draw_cli_agent_output_role_markers(
         block: &Block,
         grid_origin: Vector2F,
         viewport_origin: Vector2F,
@@ -2491,9 +2741,11 @@ impl BlockListElement {
         ctx: &mut PaintContext,
         app: &AppContext,
     ) {
-        if !Self::should_render_codex_output_roles(block, terminal_view_id, app) {
+        let Some((agent, allow_default_response)) =
+            Self::cli_agent_output_marker_context(block, terminal_view_id, app)
+        else {
             return;
-        }
+        };
 
         let output_grid = block.output_grid();
         if !output_grid.grid_handler().is_grid_settled() {
@@ -2531,7 +2783,6 @@ impl BlockListElement {
         }
 
         let marker_x = (row_x - 8.0).max(grid_origin.x());
-        let marker_width = 3.0;
         let theme = &block_grid_params.grid_render_params.warp_theme;
         let columns = output_grid.grid_handler().columns();
 
@@ -2544,30 +2795,42 @@ impl BlockListElement {
                 false, /* force_secrets_obfuscated */
                 RespectDisplayedOutput::Yes,
             );
-            let Some(role) = classify_codex_output_line(&line) else {
+            let Some(role) = classify_cli_agent_output_line(&line, agent, allow_default_response)
+            else {
                 continue;
             };
 
-            let (marker_color, background_color) = match role {
+            let (marker_color, background_color, marker_width) = match role {
                 CodexOutputLineRole::User => {
                     let color = theme.accent().into_solid();
                     (
-                        coloru_with_opacity(color, 70),
-                        coloru_with_opacity(color, 10),
+                        coloru_with_opacity(color, 95),
+                        coloru_with_opacity(color, 18),
+                        5.0,
                     )
                 }
                 CodexOutputLineRole::System => {
                     let color = theme.foreground().into_solid();
                     (
-                        coloru_with_opacity(color, 30),
+                        coloru_with_opacity(color, 35),
                         coloru_with_opacity(color, 5),
+                        3.0,
                     )
                 }
                 CodexOutputLineRole::Response => {
-                    let color = ai_brand_color(theme);
+                    let color = agent
+                        .brand_color()
+                        .map(|color| {
+                            color.on_background(
+                                theme.background().into_solid(),
+                                MinimumAllowedContrast::NonText,
+                            )
+                        })
+                        .unwrap_or_else(|| ai_brand_color(theme));
                     (
-                        coloru_with_opacity(color, 55),
-                        coloru_with_opacity(color, 7),
+                        coloru_with_opacity(color, 95),
+                        coloru_with_opacity(color, 16),
+                        5.0,
                     )
                 }
             };
@@ -2808,7 +3071,7 @@ impl BlockListElement {
 
             let output_grid_properties =
                 Properties::default().weight(block_grid_params.grid_render_params.font_weight);
-            Self::draw_codex_output_role_markers(
+            Self::draw_cli_agent_output_role_markers(
                 block,
                 *grid_origin,
                 viewport_origin,
@@ -3297,6 +3560,14 @@ impl Element for BlockListElement {
                     vec2f(BLOCK_HOVER_BUTTON_HEIGHT, BLOCK_HOVER_BUTTON_HEIGHT),
                     vec2f(240., 64.),
                 ),
+                ctx,
+                app,
+            );
+        }
+        if let Some(retry_button) = &mut self.retry_button {
+            retry_button.layout(
+                // Wider constraint for text pill ("↻ Retry")
+                SizeConstraint::new(vec2f(50., BLOCK_HOVER_BUTTON_HEIGHT), vec2f(90., 50.)),
                 ctx,
                 app,
             );
@@ -4207,7 +4478,13 @@ impl Element for BlockListElement {
 
                     ctx.scene.start_layer(ClipBounds::ActiveLayer);
                     let block_is_bookmarked = self.bookmark_elements.contains_key(block_index);
-                    let offset = 136.; // 4 icons of 26px width + 4px padding between icons x3 + 4px left padding + 4 px right padding + 4px for selected block border + 8px scrollbar
+                    let is_block_hovered = self.hovered_block_index == Some(*block_index);
+                    let retry_button_width = if is_block_hovered && self.retry_button.is_some() {
+                        65.
+                    } else {
+                        0.
+                    };
+                    let offset = 136. + retry_button_width; // 4 icons plus optional retry pill, selected border, and scrollbar
 
                     let block_menu_items_start_origin = header_grid_origin
                         + vec2f(
@@ -4218,16 +4495,20 @@ impl Element for BlockListElement {
 
                     let block_menu_rect_origin = block_menu_items_start_origin - vec2f(4., 4.);
                     let block_menu_rect_size = vec2f(
-                        124., // 4 icons of 26px width + 4px padding between icons x3 + 4px left padding + 4px right padding
-                        34.,  // 26px height icons + 4px top padding + 4px bottom padding
+                        124. + retry_button_width, // 4 icons plus optional retry pill
+                        34., // 26px height icons + 4px top padding + 4px bottom padding
                     );
 
                     // We add in increments of 30 as each icon is 26px wide + 4px gap between icons
-                    let ask_ai_assistant_button_origin = block_menu_items_start_origin;
-                    let bookmark_button_origin = block_menu_items_start_origin + vec2f(30., 0.);
+                    let retry_button_origin = block_menu_items_start_origin;
+                    let ask_ai_assistant_button_origin =
+                        block_menu_items_start_origin + vec2f(retry_button_width, 0.);
+                    let bookmark_button_origin =
+                        block_menu_items_start_origin + vec2f(retry_button_width + 30., 0.);
                     let overflow_menu_button_origin =
-                        block_menu_items_start_origin + vec2f(90., 0.);
-                    let filter_button_origin = block_menu_items_start_origin + vec2f(60., 0.);
+                        block_menu_items_start_origin + vec2f(retry_button_width + 90., 0.);
+                    let filter_button_origin =
+                        block_menu_items_start_origin + vec2f(retry_button_width + 60., 0.);
 
                     if let Some(snackbar_toggle_button_origin) =
                         self.compute_snackbar_toggle_button_draw_location(&block_grid_params)
@@ -4240,8 +4521,6 @@ impl Element for BlockListElement {
                     // The block buttons might overlap with the prompt. If that's the case,
                     // we want to detect that it will overlap and draw a background behind
                     // the buttons to occlude the prompt text behind it.
-                    let is_block_hovered = self.hovered_block_index == Some(*block_index);
-
                     let block_has_active_filter_icon = self
                         .filtered_blocks
                         .as_ref()
@@ -4330,6 +4609,10 @@ impl Element for BlockListElement {
                         if let Some(save_as_workflow_button) = self.save_as_workflow_button.as_mut()
                         {
                             save_as_workflow_button.paint(bookmark_button_origin, ctx, app);
+                        }
+
+                        if let Some(retry_button) = self.retry_button.as_mut() {
+                            retry_button.paint(retry_button_origin, ctx, app);
                         }
                     }
 
@@ -4650,6 +4933,10 @@ impl Element for BlockListElement {
             if let Some(save_as_workflow_button) = &mut self.save_as_workflow_button {
                 handled_by_floating_button |=
                     save_as_workflow_button.dispatch_event(event, ctx, app);
+            }
+
+            if let Some(retry_button) = &mut self.retry_button {
+                handled_by_floating_button |= retry_button.dispatch_event(event, ctx, app);
             }
 
             for bookmark_element in self.bookmark_elements.values_mut() {

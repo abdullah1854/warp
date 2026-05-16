@@ -414,9 +414,19 @@ pub fn init(app: &mut AppContext) {
             "Reinput selected commands",
             TerminalAction::ReinputCommands,
         )
+        .with_mac_key_binding("cmd-alt-r")
+        .with_linux_or_windows_key_binding("ctrl-alt-shift-r")
         .with_context_predicate(
             id!("Terminal") & ne!("TerminalView_BlockSelectionCardinality", "None"),
         ),
+        EditableBinding::new(
+            "terminal:unpin_all_pinned_blocks",
+            "Clear pinned HUD cards",
+            TerminalAction::UnpinAll,
+        )
+        .with_mac_key_binding("cmd-shift-Y")
+        .with_linux_or_windows_key_binding("ctrl-alt-shift-Y")
+        .with_context_predicate(id!("Terminal") & !id!("IMEOpen")),
         EditableBinding::new(
             "terminal:reinput_commands_with_sudo",
             "Reinput selected commands as root",

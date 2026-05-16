@@ -911,7 +911,14 @@ impl<'a> TabComponent<'a> {
             return None;
         }
 
-        let conversation_status = Some(conversation.status().clone());
+        // Fork enhancement: streaming-aware tab indicator. If the latest exchange's
+        // output is still streaming (e.g. tool output after user query finished),
+        // keep the tab animation alive by forcing InProgress, mirroring the
+        // streaming check used in pane_impl::shareable_object.
+        let conversation_status = match conversation.latest_exchange() {
+            Some(ex) if ex.output_status.is_streaming() => Some(ConversationStatus::InProgress),
+            _ => Some(conversation.status().clone()),
+        };
         Some(Indicator::Agent {
             conversation_status,
         })

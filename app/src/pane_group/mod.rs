@@ -158,7 +158,9 @@ use crate::util::bindings::{is_binding_pty_compliant, CustomAction};
 use crate::workflows::{WorkflowSelectionSource, WorkflowSource, WorkflowType};
 
 use crate::palette::PaletteMode;
+use crate::terminal::model::block::BlockId;
 use crate::terminal::model::terminal_model::ConversationTranscriptViewerStatus;
+use crate::terminal::view::PinnedBlockSnapshot;
 use crate::workspace::{
     self, CommandSearchOptions, PaneViewLocator, TabBarLocation, WorkspaceAction,
 };
@@ -1648,6 +1650,27 @@ impl PaneGroup {
                     ctx,
                 );
 
+                // v2 Pinned Blocks Persistence: re-hydrate from persisted JSON in the pane snapshot.
+                // This populates the in-memory source-of-truth in TerminalView (survives if original blocks pruned -> ghost cards).
+                if let Some(json) = &terminal_snapshot.pinned_block_snapshots_json {
+                    if let Ok(snapshots) = serde_json::from_str::<
+                        std::collections::HashMap<BlockId, PinnedBlockSnapshot>,
+                    >(json)
+                    {
+                        let mut ordered_snapshots = snapshots.iter().collect::<Vec<_>>();
+                        ordered_snapshots.sort_by_key(|(_, snapshot)| snapshot.pinned_at_unix_ms);
+                        let ids: Vec<BlockId> = ordered_snapshots
+                            .into_iter()
+                            .map(|(block_id, _)| block_id.clone())
+                            .take(3)
+                            .collect();
+                        terminal_view.update(ctx, |v, _| {
+                            v.pinned_block_snapshots = snapshots;
+                            v.pinned_block_ids = ids;
+                        });
+                    }
+                }
+
                 let terminal_view_id = terminal_view.id();
 
                 let pane_data = TerminalPane::new(
@@ -2135,6 +2158,7 @@ impl PaneGroup {
                             active_profile_id: None,
                             conversation_ids_to_restore: Vec::new(),
                             active_conversation_id: None,
+                            pinned_block_snapshots_json: None,
                         })
                     }
                 };

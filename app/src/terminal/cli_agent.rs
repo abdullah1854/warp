@@ -1,7 +1,7 @@
 //! CLI agent detection and configuration.
 //!
 //! This module provides types for detecting and working with CLI-based AI agents
-//! like Claude Code, Gemini CLI, Codex, Amp, and Droid.
+//! like Claude Code, Gemini CLI, Codex, Grok, Amp, and Droid.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -128,12 +128,21 @@ const MISTRAL_ORANGE: ColorU = ColorU {
     a: 255,
 };
 
-/// Represents a CLI agent (e.g., Claude Code, Gemini CLI, Codex, Amp, Droid, OpenCode, Copilot, Pi, Auggie, Cursor, Goose, Hermes, Mistral Vibe)
+/// Grok accent color used to make xAI sessions visually distinct from Codex/OpenAI.
+const GROK_GREEN: ColorU = ColorU {
+    r: 0,
+    g: 184,
+    b: 148,
+    a: 255,
+};
+
+/// Represents a CLI agent (e.g., Claude Code, Gemini CLI, Codex, Grok, Amp, Droid, OpenCode, Copilot, Pi, Auggie, Cursor, Goose, Hermes, Mistral Vibe)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Sequence, Serialize, Deserialize)]
 pub enum CLIAgent {
     Claude,
     Gemini,
     Codex,
+    Grok,
     Amp,
     Droid,
     OpenCode,
@@ -155,6 +164,7 @@ impl CLIAgent {
             CLIAgent::Claude => "claude",
             CLIAgent::Gemini => "gemini",
             CLIAgent::Codex => "codex",
+            CLIAgent::Grok => "grok",
             CLIAgent::Amp => "amp",
             CLIAgent::Droid => "droid",
             CLIAgent::OpenCode => "opencode",
@@ -202,6 +212,7 @@ impl CLIAgent {
             CLIAgent::Claude => "Claude Code",
             CLIAgent::Gemini => "Gemini",
             CLIAgent::Codex => "Codex",
+            CLIAgent::Grok => "Grok",
             CLIAgent::Amp => "Amp",
             CLIAgent::Droid => "Droid",
             CLIAgent::OpenCode => "OpenCode",
@@ -222,6 +233,7 @@ impl CLIAgent {
             CLIAgent::Claude => Some(Icon::ClaudeLogo),
             CLIAgent::Gemini => Some(Icon::GeminiLogo),
             CLIAgent::Codex => Some(Icon::OpenAILogo),
+            CLIAgent::Grok => None,
             CLIAgent::Amp => Some(Icon::AmpLogo),
             CLIAgent::Droid => Some(Icon::DroidLogo),
             CLIAgent::OpenCode => Some(Icon::OpenCodeLogo),
@@ -250,6 +262,7 @@ impl CLIAgent {
                 SkillProvider::Claude,
                 SkillProvider::Codex,
             ],
+            CLIAgent::Grok => &[SkillProvider::Agents],
             CLIAgent::OpenCode => &[
                 SkillProvider::OpenCode,
                 SkillProvider::Agents,
@@ -297,6 +310,7 @@ impl CLIAgent {
             CLIAgent::Claude => Some(CLAUDE_ORANGE),
             CLIAgent::Gemini => Some(GEMINI_BLUE),
             CLIAgent::Codex => Some(OPENAI_COLOR),
+            CLIAgent::Grok => Some(GROK_GREEN),
             CLIAgent::Amp => Some(AMP_COLOR),
             CLIAgent::Droid => Some(DROID_COLOR),
             CLIAgent::OpenCode => Some(OPENCODE_COLOR),
@@ -315,8 +329,31 @@ impl CLIAgent {
     /// Agents with light brand colors use a dark icon for contrast.
     pub fn brand_icon_color(&self) -> ColorU {
         match self {
-            CLIAgent::Pi | CLIAgent::Auggie | CLIAgent::Droid => ColorU::new(0, 0, 0, 255),
+            CLIAgent::Pi | CLIAgent::Auggie | CLIAgent::Droid | CLIAgent::Grok => {
+                ColorU::new(0, 0, 0, 255)
+            }
             _ => ColorU::white(),
+        }
+    }
+
+    /// Short text fallback for agents that do not ship with a bundled icon.
+    pub fn fallback_badge_label(&self) -> &'static str {
+        match self {
+            CLIAgent::Claude => "C",
+            CLIAgent::Gemini => "G",
+            CLIAgent::Codex => "O",
+            CLIAgent::Grok => "Gr",
+            CLIAgent::Amp => "A",
+            CLIAgent::Droid => "D",
+            CLIAgent::OpenCode => "OC",
+            CLIAgent::Copilot => "CP",
+            CLIAgent::Pi => "Pi",
+            CLIAgent::Auggie => "A",
+            CLIAgent::CursorCli => "Cu",
+            CLIAgent::Goose => "Go",
+            CLIAgent::Hermes => "H",
+            CLIAgent::Vibe => "MV",
+            CLIAgent::Unknown => "?",
         }
     }
 
@@ -562,6 +599,7 @@ impl From<CLIAgent> for CLIAgentType {
             CLIAgent::Claude => CLIAgentType::Claude,
             CLIAgent::Gemini => CLIAgentType::Gemini,
             CLIAgent::Codex => CLIAgentType::Codex,
+            CLIAgent::Grok => CLIAgentType::Grok,
             CLIAgent::Amp => CLIAgentType::Amp,
             CLIAgent::Droid => CLIAgentType::Droid,
             CLIAgent::OpenCode => CLIAgentType::OpenCode,

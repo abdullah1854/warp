@@ -67,3 +67,6 @@ __pycache__/
 
 # Project notes
 .note/
+
+# Personal fork — local planning notes (committed copies live under docs/personal-fork/)
+/IMPLEMENTATION_PLAN_*.md

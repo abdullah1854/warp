@@ -396,6 +396,8 @@ pub struct TerminalPane {
     pub conversation_ids: Option<String>,
     /// The active conversation ID if the agent view was open in fullscreen mode.
     pub active_conversation_id: Option<String>,
+    /// v2: serialized JSON of HashMap<BlockId, PinnedBlockSnapshot> for the pinned HUD per pane.
+    pub pinned_blocks: Option<String>,
 }
 
 #[derive(Identifiable, Queryable, Selectable)]
@@ -586,6 +588,8 @@ pub struct NewTerminalPane {
     pub conversation_ids: Option<String>,
     /// The active conversation ID if the agent view was open in fullscreen mode.
     pub active_conversation_id: Option<String>,
+    /// v2: serialized JSON of HashMap<BlockId, PinnedBlockSnapshot> for the pinned HUD per pane.
+    pub pinned_blocks: Option<String>,
 }
 
 #[derive(Insertable)]

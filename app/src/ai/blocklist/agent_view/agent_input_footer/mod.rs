@@ -1507,24 +1507,55 @@ impl AgentInputFooter {
             .with_run_spacing(4.)
             .with_spacing(4.);
 
-        // CLI agent brand icon is always rendered (not configurable).
+        // CLI agent identity is always rendered (not configurable). Agents without
+        // bundled brand assets get a compact text badge so the footer still reads
+        // as an active Claude/Codex/Grok-style session instead of a generic toolbar.
         if let Some(agent) = self.cli_agent(app) {
-            if let Some(icon) = agent.icon() {
-                let icon_color = agent
-                    .brand_color()
-                    .map(|c| c.on_background(background_color, MinimumAllowedContrast::NonText))
-                    .unwrap_or_else(|| appearance.theme().foreground().into_solid());
-                left_buttons.add_child(
+            let brand_color = agent
+                .brand_color()
+                .map(|c| c.on_background(background_color, MinimumAllowedContrast::NonText))
+                .unwrap_or_else(|| appearance.theme().foreground().into_solid());
+
+            let identity_element = if let Some(icon) = agent.icon() {
+                ConstrainedBox::new(icon.to_warpui_icon(Fill::Solid(brand_color)).finish())
+                    .with_width(cli_icon_size)
+                    .with_height(cli_icon_size)
+                    .finish()
+            } else {
+                let text_color = agent
+                    .brand_icon_color()
+                    .on_background(brand_color, MinimumAllowedContrast::Text);
+                ConstrainedBox::new(
                     Container::new(
-                        ConstrainedBox::new(icon.to_warpui_icon(Fill::Solid(icon_color)).finish())
-                            .with_width(cli_icon_size)
-                            .with_height(cli_icon_size)
+                        Flex::row()
+                            .with_main_axis_alignment(MainAxisAlignment::Center)
+                            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                            .with_child(
+                                Text::new_inline(
+                                    agent.fallback_badge_label(),
+                                    appearance.ui_font_family(),
+                                    10.,
+                                )
+                                .with_color(text_color)
+                                .with_selectable(false)
+                                .finish(),
+                            )
                             .finish(),
                     )
+                    .with_background(Fill::Solid(brand_color))
+                    .with_corner_radius(CornerRadius::with_all(Radius::Pixels(cli_icon_size / 2.)))
+                    .finish(),
+                )
+                .with_width(cli_icon_size)
+                .with_height(cli_icon_size)
+                .finish()
+            };
+
+            left_buttons.add_child(
+                Container::new(identity_element)
                     .with_padding_right(8.)
                     .finish(),
-                );
-            }
+            );
         }
 
         if let Some(chip_kind) = self.plugin_chip_kind(app) {

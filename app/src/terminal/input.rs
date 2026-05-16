@@ -1194,6 +1194,10 @@ pub enum InputAction {
 
     /// Activates `&` cloud handoff compose mode from the message bar hint.
     ActivateCloudHandoff,
+
+    /// Inserts the command string from a Personal Quick-Chip into the editor buffer (replaces current contents for v1).
+    /// This powers the always-visible row of favorite command shortcuts directly above the input line.
+    InsertQuickCommand(&'static str),
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -14853,6 +14857,16 @@ impl TypedActionView for Input {
                     ZeroStatePromptSuggestionTriggeredFrom::InputBar,
                     ctx,
                 );
+            }
+            InputAction::InsertQuickCommand(cmd) => {
+                self.focus_input_box(ctx);
+                self.editor.update(ctx, |editor, ctx| {
+                    // Replace buffer with the favorite command + trailing space (shell ignores trailing ws).
+                    // User can immediately press Enter to execute, or edit the command first.
+                    let text = format!("{} ", cmd);
+                    editor.set_buffer_text(&text, ctx);
+                });
+                ctx.notify();
             }
             InputAction::EnableAutoDetection => {
                 // Call the same logic that clicking the lightbulb icon triggers

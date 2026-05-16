@@ -20,6 +20,7 @@ use crate::ai::blocklist::codebase_index_speedbump_banner::CodebaseIndexSpeedbum
 use crate::code_review::telemetry_event::CodeReviewPaneEntrypoint;
 use crate::server::telemetry::{AgentModeRewindEntrypoint, PaletteSource, ToggleBlockFilterSource};
 use crate::terminal::available_shells::AvailableShell;
+use crate::terminal::model::block::BlockId;
 use crate::terminal::model::completions::ShellCompletion;
 use crate::terminal::shared_session::SharedSessionActionSource;
 use crate::terminal::ssh::error::SshErrorBlockAction;
@@ -172,6 +173,7 @@ pub enum TerminalAction {
     CopyGitBranch,
     OpenShareModal,
     ReinputCommands,
+    ReinputCommandBlock(BlockIndex),
     ReinputCommandsWithSudo,
     ClearBuffer,
     Focus,
@@ -374,6 +376,21 @@ pub enum TerminalAction {
     ToggleAIDocumentPane,
     ToggleTodoPopup,
     CloseTodoPopup,
+    /// Pin a terminal block (regular command block or AI/rich-content block) to the top HUD strip.
+    PinBlock {
+        block_index: BlockIndex,
+    },
+    /// Unpin by the stable BlockId (survives pruning of the block list).
+    UnpinBlock {
+        block_id: BlockId,
+    },
+    /// Remove all pinned blocks from the HUD.
+    UnpinAll,
+    /// Jump to (scroll to + select) a pinned block when its HUD card is clicked.
+    /// If the block has been pruned (ghost card), this is a no-op.
+    JumpToPinnedBlock {
+        block_id: BlockId,
+    },
     ToggleCodeReviewPane {
         entrypoint: CodeReviewPaneEntrypoint,
     },
@@ -536,6 +553,9 @@ impl fmt::Debug for TerminalAction {
             CopyGitBranch => f.write_str("CopyGitBranch"),
             OpenShareModal => f.write_str("OpenShareModal"),
             ReinputCommands => f.write_str("ReinputCommands"),
+            ReinputCommandBlock(block_index) => {
+                write!(f, "ReinputCommandBlock({block_index:?})")
+            }
             ReinputCommandsWithSudo => f.write_str("ReinputCommandsWithSudo"),
             ClearBuffer => f.write_str("ClearBuffer"),
             SelectBookmarkUp => f.write_str("SelectBookmarkUp"),
@@ -703,6 +723,10 @@ impl fmt::Debug for TerminalAction {
             ToggleAIDocumentPane => write!(f, "ToggleAIDocumentPane"),
             ToggleTodoPopup => write!(f, "ToggleTodoPopup"),
             CloseTodoPopup => write!(f, "CloseTodoPopup"),
+            PinBlock { .. } => write!(f, "PinBlock"),
+            UnpinBlock { .. } => write!(f, "UnpinBlock"),
+            UnpinAll => write!(f, "UnpinAll"),
+            JumpToPinnedBlock { .. } => write!(f, "JumpToPinnedBlock"),
             ToggleCodeReviewPane { .. } => write!(f, "ToggleCodeReviewPane"),
             InitProject => write!(f, "InitProject"),
             IndexProjectSpeedbump => write!(f, "IndexProject"),

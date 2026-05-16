@@ -253,6 +253,7 @@ fn test_detect_known_agents() {
                 ("claude", CLIAgent::Claude),
                 ("gemini", CLIAgent::Gemini),
                 ("codex", CLIAgent::Codex),
+                ("grok", CLIAgent::Grok),
                 ("amp", CLIAgent::Amp),
                 ("droid", CLIAgent::Droid),
                 ("opencode", CLIAgent::OpenCode),
@@ -283,8 +284,26 @@ fn test_detect_with_arguments() {
                 CLIAgent::detect("gemini chat", None, None, ctx),
                 Some(CLIAgent::Gemini),
             );
+            assert_eq!(
+                CLIAgent::detect("grok --model grok-4-fast", None, None, ctx),
+                Some(CLIAgent::Grok),
+            );
         });
     });
+}
+
+#[test]
+fn test_grok_badge_and_icon_contrast_are_distinct() {
+    assert_eq!(CLIAgent::Gemini.fallback_badge_label(), "G");
+    assert_eq!(CLIAgent::Grok.fallback_badge_label(), "Gr");
+    assert_ne!(
+        CLIAgent::Grok.fallback_badge_label(),
+        CLIAgent::Gemini.fallback_badge_label()
+    );
+    assert_eq!(
+        CLIAgent::Grok.brand_icon_color(),
+        pathfinder_color::ColorU::new(0, 0, 0, 255)
+    );
 }
 
 #[test]

@@ -30,6 +30,7 @@ mod open_in_warp;
 mod pane_impl;
 mod passive_suggestions;
 mod pending_user_query;
+mod pinned_blocks_hud;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod plugin_instructions_block;
 pub mod rich_content;
@@ -109,7 +110,10 @@ use crate::util::truncation::truncate_from_end;
 
 use crate::ai::agent::api::ServerConversationToken;
 use crate::ai::agent::redaction::redact_secrets;
-use crate::ai::agent::todos::popup::{AgentTodosPopupEvent, AgentTodosPopupView};
+use crate::ai::agent::todos::{
+    popup::{AgentTodosPopupEvent, AgentTodosPopupView},
+    AIAgentTodoList,
+};
 use crate::ai::agent::{
     AIAgentPtyWriteMode, AgentReviewCommentBatch, CancellationReason, PassiveSuggestionTrigger,
     ServerOutputId, ShellCommandCompletedTrigger,
@@ -360,7 +364,7 @@ use markdown_parser::FormattedTextFragment;
 use parking_lot::FairMutex;
 use pathfinder_color::ColorU;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use session_sharing_protocol::common::{
     AgentAttachment, ParticipantId, Role, RoleRequestId, RoleRequestResponse,
@@ -2472,6 +2476,22 @@ impl DropTargetData for TerminalDropTargetData {
     }
 }
 
+/// Snapshot for a pinned block card in the HUD.
+/// Persisted in v2 so cards survive app/pane restart (as "ghosts" if original block pruned).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub(crate) struct PinnedBlockSnapshot {
+    pub(crate) short_title: String,
+    pub(crate) is_ai: bool,
+    /// None for AI blocks; Some(exit_code) for regular command blocks.
+    pub(crate) exit_code: Option<i32>,
+    /// Original command (for command-family accent color on ghost cards in v2).
+    #[serde(default)]
+    pub(crate) command: String,
+    /// Unix epoch millis when the block was pinned (for "3m" / "2h" relative time labels).
+    #[serde(default)]
+    pub(crate) pinned_at_unix_ms: i64,
+}
+
 pub struct TerminalView {
     pub model: Arc<FairMutex<TerminalModel>>,
     view_handle: WeakViewHandle<Self>,
@@ -2792,6 +2812,11 @@ pub struct TerminalView {
     is_todo_popup_visible: bool,
 
     agent_todos_popup: ViewHandle<AgentTodosPopupView>,
+
+    /// Pinned blocks for the HUD (Rec #5). Limited to 3. Uses snapshots so cards persist
+    /// brief pruning of history.
+    pub(crate) pinned_block_ids: Vec<BlockId>,
+    pub(crate) pinned_block_snapshots: HashMap<BlockId, PinnedBlockSnapshot>,
 
     /// Per-repo git status model for the current repository, if any.
     #[cfg(feature = "local_fs")]
@@ -4301,6 +4326,8 @@ impl TerminalView {
             model_events_handle,
             is_todo_popup_visible: false,
             agent_todos_popup,
+            pinned_block_ids: Vec::new(),
+            pinned_block_snapshots: HashMap::new(),
             #[cfg(feature = "local_fs")]
             git_repo_status: None,
             #[cfg(feature = "local_fs")]
@@ -16187,6 +16214,14 @@ impl TerminalView {
                         ctx,
                     ))
                     .into_item()]);
+                // Rec #5: Pin to HUD (beautiful persistent mini cards at top of content)
+                if is_single_selection {
+                    items.append(&mut vec![MenuItemFields::new("Pin to HUD")
+                        .with_on_select_action(TerminalAction::PinBlock {
+                            block_index: tail_block_index,
+                        })
+                        .into_item()]);
+                }
                 items.append(&mut vec![MenuItemFields::new(
                     "Copy bookmarked blocks as Markdown",
                 )
@@ -20052,6 +20087,140 @@ impl TerminalView {
             self.input_command(ctx, commands.join("\n"));
             self.focus_input_box(ctx);
         }
+    }
+
+    fn reinput_command_block(&mut self, block_index: BlockIndex, ctx: &mut ViewContext<Self>) {
+        let command = self
+            .model
+            .lock()
+            .block_list()
+            .block_at(block_index)
+            .map(|block| block.command_to_string())
+            .filter(|command| !command.trim().is_empty());
+
+        if let Some(command) = command {
+            send_telemetry_from_ctx!(
+                TelemetryEvent::ReinputCommands(BlockSelectionCardinality::One),
+                ctx
+            );
+            self.input.update(ctx, |input, ctx| {
+                input.replace_buffer_content(command.trim(), ctx);
+                ctx.focus_self();
+            });
+            self.focus_input_box(ctx);
+        }
+    }
+
+    fn jump_to_pinned_block(&mut self, block_id: BlockId, ctx: &mut ViewContext<Self>) {
+        let block_index = self.model.lock().block_list().block_index_for_id(&block_id);
+        if let Some(block_index) = block_index {
+            self.reset_selection_to_single_block(block_index, ctx);
+            self.scroll_to(block_index, ctx);
+        }
+        ctx.notify();
+    }
+
+    fn pin_block(&mut self, block_index: BlockIndex, ctx: &mut ViewContext<Self>) {
+        let snapshot = self
+            .model
+            .lock()
+            .block_list()
+            .block_at(block_index)
+            .map(|block| {
+                let command = block.command_to_string();
+                let short_title = if command.trim().is_empty() {
+                    "AI block".to_owned()
+                } else {
+                    truncate_from_end(command.trim(), 80)
+                };
+                (
+                    block.id().clone(),
+                    PinnedBlockSnapshot {
+                        short_title,
+                        is_ai: block.should_hide_command_grid(),
+                        exit_code: if block.should_hide_command_grid() {
+                            None
+                        } else {
+                            Some(block.exit_code().value())
+                        },
+                        command: block.command_to_string(),
+                        pinned_at_unix_ms: chrono::Utc::now().timestamp_millis(),
+                    },
+                )
+            });
+
+        let Some((block_id, snapshot)) = snapshot else {
+            return;
+        };
+
+        if !self.pinned_block_ids.contains(&block_id) {
+            if self.pinned_block_ids.len() >= 3 {
+                if let Some(removed) = self.pinned_block_ids.first().cloned() {
+                    self.pinned_block_ids.remove(0);
+                    self.pinned_block_snapshots.remove(&removed);
+                }
+            }
+            self.pinned_block_ids.push(block_id.clone());
+        }
+        self.pinned_block_snapshots.insert(block_id, snapshot);
+        ctx.notify();
+    }
+
+    fn unpin_block(&mut self, block_id: BlockId, ctx: &mut ViewContext<Self>) {
+        self.pinned_block_ids.retain(|id| id != &block_id);
+        self.pinned_block_snapshots.remove(&block_id);
+        ctx.notify();
+    }
+
+    fn unpin_all(&mut self, ctx: &mut ViewContext<Self>) {
+        self.pinned_block_ids.clear();
+        self.pinned_block_snapshots.clear();
+        ctx.notify();
+    }
+
+    fn render_ambient_todos_strip(
+        &self,
+        todo_list: &AIAgentTodoList,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let pending: Vec<&str> = todo_list
+            .pending_items()
+            .iter()
+            .take(3)
+            .map(|todo| todo.title.as_str())
+            .collect();
+        if pending.is_empty() {
+            return Empty::new().finish();
+        }
+
+        let theme = appearance.theme();
+        let remaining = todo_list
+            .pending_items()
+            .len()
+            .saturating_sub(pending.len());
+        let suffix = if remaining == 0 {
+            String::new()
+        } else {
+            format!(" +{remaining}")
+        };
+        let text = Text::new(
+            format!("Todos: {}{}", pending.join(" / "), suffix),
+            appearance.ui_font_family(),
+            appearance.ui_font_size() - 1.,
+        )
+        .with_color(theme.foreground().into_solid())
+        .finish();
+
+        Container::new(text)
+            .with_background(theme.foreground().with_opacity(6))
+            .with_border(Border::all(1.).with_border_fill(theme.outline()))
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.)))
+            .with_padding_top(5.)
+            .with_padding_bottom(5.)
+            .with_padding_left(8.)
+            .with_padding_right(8.)
+            .finish()
     }
 
     fn context_menu_open_share_block_modal(
@@ -25141,6 +25310,7 @@ impl TypedActionView for TerminalView {
             | CopyGitBranch
             | OpenShareModal
             | ReinputCommands
+            | ReinputCommandBlock(_)
             | ReinputCommandsWithSudo
             | ClearBuffer
             | Focus
@@ -25269,6 +25439,10 @@ impl TypedActionView for TerminalView {
             | ToggleQueueNextPrompt
             | ToggleTodoPopup
             | CloseTodoPopup
+            | PinBlock { .. }
+            | UnpinBlock { .. }
+            | UnpinAll
+            | JumpToPinnedBlock { .. }
             | ToggleCodeReviewPane { .. }
             | OpenProjectRulesPane
             | InitProject
@@ -25464,6 +25638,7 @@ impl TypedActionView for TerminalView {
             }
             OpenShareModal => self.open_share_block_modal(ctx),
             ReinputCommands => self.reinput_commands(false, ctx),
+            ReinputCommandBlock(block_index) => self.reinput_command_block(*block_index, ctx),
             ReinputCommandsWithSudo => self.reinput_commands(true, ctx),
             ClearBuffer => self.clear_buffer(ctx),
             Focus => self.redetermine_global_focus(ctx),
@@ -26093,6 +26268,19 @@ impl TypedActionView for TerminalView {
                 self.is_todo_popup_visible = false;
                 ctx.notify();
             }
+            // Pinned HUD + ambient todos actions (Rec #5 + #9).
+            PinBlock { block_index } => {
+                self.pin_block(*block_index, ctx);
+            }
+            UnpinBlock { block_id } => {
+                self.unpin_block(block_id.clone(), ctx);
+            }
+            UnpinAll => {
+                self.unpin_all(ctx);
+            }
+            JumpToPinnedBlock { block_id } => {
+                self.jump_to_pinned_block(block_id.clone(), ctx);
+            }
             ToggleCodeReviewPane { entrypoint } => {
                 ctx.emit(Event::ToggleCodeReviewPane(CodeReviewPanelArg {
                     repo_path: self.current_local_repo_path().map(Path::to_path_buf),
@@ -26480,7 +26668,20 @@ impl View for TerminalView {
                             ),
                         )
                     } else {
-                        self.render_block_list_element(&model, input_mode, true, app)
+                        let block_list_el =
+                            self.render_block_list_element(&model, input_mode, true, app);
+                        if let Some(hud_el) =
+                            crate::terminal::view::pinned_blocks_hud::render_pinned_blocks_hud(
+                                self, &model, appearance, app,
+                            )
+                        {
+                            Flex::column()
+                                .with_child(hud_el)
+                                .with_child(Shrinkable::new(1., block_list_el).finish())
+                                .finish()
+                        } else {
+                            block_list_el
+                        }
                     };
 
                     column.add_child(Shrinkable::new(1., output_area).finish());
@@ -26489,6 +26690,23 @@ impl View for TerminalView {
                         && self.should_render_use_agent_footer(&model, app)
                     {
                         column.add_child(ChildView::new(&self.use_agent_footer).finish());
+                    }
+
+                    // Mini Ambient Todos Strip (Rec #9) - lives just above the prompt for agent sessions.
+                    // Read-only summary for now; canonical todo updates still come from agent events.
+                    if self.is_input_box_visible(&model, app)
+                        && !is_alt_screen_active
+                        && !self.agent_view_controller.as_ref(app).is_fullscreen()
+                    {
+                        if let Some(todo_list) = self
+                            .ai_context_model
+                            .as_ref(app)
+                            .selected_conversation_todolist(app)
+                        {
+                            column.add_child(
+                                self.render_ambient_todos_strip(todo_list, appearance, app),
+                            );
+                        }
                     }
 
                     if self.is_input_box_visible(&model, app) {

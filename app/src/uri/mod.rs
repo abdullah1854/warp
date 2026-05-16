@@ -27,8 +27,9 @@ use crate::ai::ambient_agents::github_auth_notifier::GitHubAuthNotifier;
 use crate::settings_view::{OpenTeamsSettingsModalArgs, SettingsSection};
 use crate::user_config::{load_launch_configs, load_tab_configs, tab_configs_dir};
 use crate::{
+    channel::{Channel, ChannelState},
     quake_mode_window_id, quake_mode_window_is_open, safe_info, send_telemetry_from_app_ctx,
-    ChannelState, OpenPath,
+    OpenPath,
 };
 use anyhow::{anyhow, ensure, Result};
 use itertools::Itertools;
@@ -1455,10 +1456,13 @@ fn dispatch_action_in_new_or_existing_window<T: 'static>(
 fn validate_custom_uri(url: &Url) -> Result<UriHost> {
     // For now the only scheme we support is `[scheme_name]://[host_str]/...
     // Ignore all other urls that don't match this scheme for security purposes.
-    if url.scheme() != ChannelState::url_scheme() {
+    let url_scheme = url.scheme();
+    let expected = ChannelState::url_scheme();
+    if url_scheme != expected && !(ChannelState::channel() == Channel::Oss && url_scheme == "warp")
+    {
         return Err(anyhow!(
             "Received url with unexpected scheme: {} ",
-            url.scheme()
+            url_scheme
         ));
     }
 

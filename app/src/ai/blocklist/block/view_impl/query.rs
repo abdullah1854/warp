@@ -6,7 +6,7 @@ use warp_core::{features::FeatureFlag, ui::theme::color::internal_colors};
 use warpui::{
     elements::{
         Border, Container, CornerRadius, Flex, MainAxisAlignment, MainAxisSize, ParentElement,
-        Radius, Shrinkable, Wrap,
+        Radius, Shrinkable, Text, Wrap,
     },
     fonts::{Properties, Style, Weight},
     ui_components::{
@@ -17,7 +17,6 @@ use warpui::{
 };
 
 use crate::ai::blocklist::block::view_impl::common::UserQueryProps;
-use crate::ai::blocklist::view_util::ai_brand_color;
 use crate::ai::blocklist::AttachmentType;
 use crate::appearance::Appearance;
 use crate::{
@@ -111,22 +110,39 @@ pub(crate) fn render_query(
 
     let appearance = Appearance::as_ref(app);
     let theme = appearance.theme();
-    let mut query = Flex::column().with_child(text_element.finish());
+    let human_accent = theme.accent();
+    let role_label = Text::new(
+        "YOU".to_string(),
+        appearance.ui_font_family(),
+        appearance.ui_font_size() - 1.,
+    )
+    .with_style(Properties::default().weight(Weight::Bold))
+    .with_color(human_accent.into_solid())
+    .finish();
+    let mut query = Flex::column().with_child(role_label).with_child(
+        Container::new(text_element.finish())
+            .with_margin_top(4.)
+            .finish(),
+    );
 
     if FeatureFlag::ImageAsContext.is_enabled() {
         query = query.with_child(render_attachments(attachments, appearance));
     }
 
-    // OSS edition: wrap user message in a subtle bubble with a left accent bar so it
-    // is visually distinct from AI responses.
+    // OSS edition: strong user bubble using surface_2 (visible elevation on any theme)
+    // + prominent 5px left accent bar in theme.accent() (human color) + bold "YOU" label.
+    // This creates clear visual separation from AI responses (which use ai_brand_color magenta
+    // left accent + surface_2 header). Follows the left-accent DNA from command-family accents,
+    // failed blocks, status bars, and Quick-Chips. Stronger surface + padding for excellent
+    // visibility and premium feel.
     let bubble = Container::new(query.finish())
         .with_background(theme.surface_2())
         .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
-        .with_padding_top(10.)
-        .with_padding_bottom(10.)
+        .with_padding_top(12.)
+        .with_padding_bottom(12.)
         .with_padding_left(12.)
         .with_padding_right(12.)
-        .with_border(Border::left(3.).with_border_fill(ai_brand_color(theme)))
+        .with_border(Border::left(5.).with_border_fill(human_accent))
         .finish();
 
     Flex::row()

@@ -2,7 +2,7 @@
 //!
 //! This module provides a footer that appears at the bottom of active long running blocks,
 //! offering users the option to bring in the agent. For CLI agent commands (e.g., Claude Code,
-//! Gemini CLI, Codex), it displays a specialized footer with additional functionality.
+//! Gemini CLI, Codex, Grok), it displays a specialized footer with additional functionality.
 
 use crate::ai::agent::ImageContext;
 use crate::ai::blocklist::agent_view::agent_input_footer::{
@@ -140,6 +140,7 @@ fn rich_input_submit_strategy(agent: CLIAgent) -> RichInputSubmitStrategy {
         CLIAgent::Claude
         | CLIAgent::OpenCode
         | CLIAgent::Gemini
+        | CLIAgent::Grok
         | CLIAgent::Auggie
         | CLIAgent::CursorCli => RichInputSubmitStrategy::DelayedEnter,
         CLIAgent::Amp
@@ -1055,7 +1056,7 @@ impl TerminalView {
 /// Footer rendered at the bottom of the active long running block or alt screen element.
 ///
 /// For regular commands, displays a 'Use agent' keystroke button to enter agent mode.
-/// For CLI agent commands (e.g., Claude Code, Gemini CLI, Codex), displays a specialized
+/// For CLI agent commands (e.g., Claude Code, Gemini CLI, Codex, Grok), displays a specialized
 /// footer with image attachment, voice input, file explorer, view changes, and share buttons.
 pub struct UseAgentToolbar {
     terminal_view_id: EntityId,

@@ -684,10 +684,7 @@ impl View {
     fn render_palette_list(&self, theme: &WarpTheme, app: &AppContext) -> Box<dyn Element> {
         match self.search_bar_state.as_ref(app).query_result_renderers() {
             None => Empty::new().finish(),
-            Some(renderers) if renderers.is_empty() => {
-                self.placeholder_query_renderer
-                    .render(0, true /* is_selected */, app)
-            }
+            Some(renderers) if renderers.is_empty() => self.render_empty_state(app),
             Some(renderers) => {
                 let selected_index = self.search_bar_state.as_ref(app).selected_index();
                 let list = Flex::column()
@@ -717,6 +714,43 @@ impl View {
                 .finish()
             }
         }
+    }
+
+    /// Renders the empty state shown when the query returns zero results.
+    /// Shows the standard "No results found" placeholder plus a dim hint row to
+    /// suggest the next action (clear active filter, or refine the keyword).
+    fn render_empty_state(&self, app: &AppContext) -> Box<dyn Element> {
+        let appearance = Appearance::as_ref(app);
+        let placeholder = self
+            .placeholder_query_renderer
+            .render(0, true /* is_selected */, app);
+
+        let hint_text = match self.active_query_filter(app) {
+            Some(filter) => format!(
+                "Press Esc to clear the {} filter, or try a different keyword.",
+                filter.filter_atom().primary_text
+            ),
+            None => "Try a different keyword, or press Esc to close.".to_string(),
+        };
+
+        let hint = warpui::elements::Text::new(
+            hint_text,
+            appearance.ui_font_family(),
+            appearance.monospace_font_size() - 2.,
+        )
+        .with_color(appearance.theme().nonactive_ui_text_color().into_solid())
+        .soft_wrap(true)
+        .finish();
+
+        let hint_container = Container::new(hint)
+            .with_horizontal_padding(styles::RESULT_PADDING_HORIZONTAL)
+            .with_margin_top(8.)
+            .finish();
+
+        Flex::column()
+            .with_child(placeholder)
+            .with_child(hint_container)
+            .finish()
     }
 
     /// Handles the `CommandPaletteItemAction` action and closes the search panel.

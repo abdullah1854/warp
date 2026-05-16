@@ -203,6 +203,9 @@ pub struct TerminalPaneSnapshot {
     /// The active conversation ID if the agent view was open in fullscreen mode.
     /// When `Some`, the agent view should be restored to fullscreen for this conversation.
     pub active_conversation_id: Option<AIConversationId>,
+    /// v2: JSON of pinned HUD cards (map BlockId -> PinnedBlockSnapshot) persisted per pane.
+    /// Allows ghost cards after restore when original blocks are no longer in history.
+    pub pinned_block_snapshots_json: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

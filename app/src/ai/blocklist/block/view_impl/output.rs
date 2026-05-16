@@ -8,6 +8,7 @@ use crate::ai::agent::{
     AIAgentInput, CreateDocumentsResult, EditDocumentsResult, ReadFilesResult, SubagentCall,
     SubagentType, TodoOperation, UploadArtifactResult,
 };
+use crate::util::color::coloru_with_opacity;
 use crate::util::truncation::truncate_from_end;
 use ai::agent::file_locations::group_file_contexts_for_display;
 
@@ -135,6 +136,7 @@ use warpui::{
         Empty, Expanded, Fill, Flex, FormattedTextElement, Hoverable, MainAxisAlignment,
         MainAxisSize, ParentElement, Radius, Shrinkable, Text, Wrap,
     },
+    fonts::{Properties, Weight},
     keymap::Keystroke,
     platform::{Cursor, OperatingSystem},
     ui_components::{
@@ -226,6 +228,18 @@ pub(super) fn render(props: Props, app: &AppContext) -> Box<dyn Element> {
     let is_conversation_in_progress = conversation_status.is_some_and(|s| s.is_in_progress());
 
     let status = props.model.status(app);
+    // v2: Agent mood/state for the header pill (heuristic, live-updating on stream updates)
+    let agent_mood = compute_agent_mood(props, app);
+    // v3: Live "working on" todo title, shown only while in-progress (mood is Some).
+    let working_on: Option<String> = props
+        .model
+        .conversation(app)
+        .and_then(|c| c.active_todo_list())
+        .and_then(|list| {
+            list.in_progress_item()
+                .map(|item| truncate_from_end(&item.title, 40))
+        });
+
     let has_expanded_last_requested_command = status.output_to_render().is_some_and(|output| {
         let output = output.get();
         output.messages.last().is_some_and(|message| {
@@ -362,9 +376,13 @@ pub(super) fn render(props: Props, app: &AppContext) -> Box<dyn Element> {
                             );
                             // OSS edition: prepend a small "Agent" marker before the first
                             // AI text section so the AI reply is clearly demarcated from the
-                            // user message bubble above.
+                            // user message bubble above. Now includes elegant mood/state pill.
                             if !has_rendered_first_text_section {
-                                output_items.add_child(render_agent_label(app));
+                                output_items.add_child(render_agent_label(
+                                    agent_mood,
+                                    working_on.clone(),
+                                    app,
+                                ));
                             }
                             output_items.add_child(
                                 text_sections.with_agent_output_item_spacing(app).finish(),
@@ -1209,13 +1227,137 @@ pub(super) fn render(props: Props, app: &AppContext) -> Box<dyn Element> {
     output_items.finish()
 }
 
-/// OSS edition: small "Agent" label rendered once at the top of an AI response, so the user
-/// can clearly tell where the AI's reply begins (as a counterpart to the user-message bubble).
-fn render_agent_label(app: &AppContext) -> Box<dyn Element> {
+/// Small set of agent moods/states for the v1 mood indicator next to the Agent header.
+/// Driven heuristically from output messages and conversation status (minimal mechanism).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgentMood {
+    Planning,
+    Executing,
+    Waiting,
+    Reviewing,
+    Summarizing,
+}
+
+/// Compute a current agent mood heuristically from the block's output messages,
+/// summarization flag, and blocked actions. Only shown for in-progress blocks
+/// for a calm, non-noisy experience on historical responses.
+fn compute_agent_mood(props: Props, app: &AppContext) -> Option<AgentMood> {
+    let status = props.model.status(app);
+
+    // Prefer explicit waiting (user review/approval needed) or active summarization.
+    if props
+        .model
+        .blocked_action(props.action_model, app)
+        .is_some()
+    {
+        return Some(AgentMood::Waiting);
+    }
+    if props.model.is_conversation_summarization_active(app) {
+        return Some(AgentMood::Summarizing);
+    }
+
+    let is_in_progress = props
+        .model
+        .conversation(app)
+        .is_some_and(|c| c.status().is_in_progress());
+    if !status.is_streaming() && !is_in_progress {
+        return None;
+    }
+
+    if let Some(output_shared) = status.output_to_render() {
+        let output = output_shared.get();
+        // Walk recent messages (most recent first) to surface the dominant activity.
+        for message in output.messages.iter().rev() {
+            match &message.message {
+                AIAgentOutputMessageType::Summarization {
+                    finished_duration: None,
+                    ..
+                } => {
+                    return Some(AgentMood::Summarizing);
+                }
+                AIAgentOutputMessageType::Reasoning {
+                    finished_duration: None,
+                    ..
+                } => {
+                    return Some(AgentMood::Planning);
+                }
+                AIAgentOutputMessageType::Action(_) => {
+                    return Some(AgentMood::Executing);
+                }
+                AIAgentOutputMessageType::WebSearch(_) | AIAgentOutputMessageType::WebFetch(_) => {
+                    return Some(AgentMood::Executing);
+                }
+                AIAgentOutputMessageType::TodoOperation(_) => {
+                    return Some(AgentMood::Planning);
+                }
+                AIAgentOutputMessageType::Summarization { .. } => {
+                    return Some(AgentMood::Summarizing);
+                }
+                AIAgentOutputMessageType::Reasoning { .. } => {
+                    return Some(AgentMood::Reviewing);
+                }
+                AIAgentOutputMessageType::Text(_) => {
+                    // Final text present; if we reached here without stronger signal, treat as reviewing.
+                    return Some(AgentMood::Reviewing);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if status.is_streaming() {
+        Some(AgentMood::Planning)
+    } else {
+        None
+    }
+}
+
+/// Renders a small elegant state pill/label for the given mood.
+/// Uses ai_brand_color accents + subtle opacity for premium calm feel.
+fn render_agent_mood_pill(
+    mood: AgentMood,
+    appearance: &Appearance,
+    accent: ColorU,
+) -> Box<dyn Element> {
+    let text = match mood {
+        AgentMood::Planning => "planning",
+        AgentMood::Executing => "executing",
+        AgentMood::Waiting => "waiting for you",
+        AgentMood::Reviewing => "reviewing",
+        AgentMood::Summarizing => "summarizing",
+    };
+
+    let label_text = Text::new(
+        text.to_string(),
+        appearance.ui_font_family(),
+        appearance.ui_font_size() - 2.,
+    )
+    .with_style(Properties::default().weight(Weight::Medium))
+    .with_color(accent)
+    .finish();
+
+    Container::new(label_text)
+        .with_background(coloru_with_opacity(accent, 16))
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+        .with_padding_left(5.)
+        .with_padding_right(5.)
+        .with_padding_top(1.)
+        .with_padding_bottom(1.)
+        .finish()
+}
+
+/// OSS edition: high-contrast AI label rendered once at the top of an AI response, so the user
+/// can clearly tell where the model's reply begins (as a counterpart to the user-message bubble).
+/// Now includes an optional small elegant mood/state pill (v2 polish).
+fn render_agent_label(
+    mood: Option<AgentMood>,
+    working_on: Option<String>,
+    app: &AppContext,
+) -> Box<dyn Element> {
     let appearance = Appearance::as_ref(app);
     let theme = appearance.theme();
     let accent = crate::ai::blocklist::view_util::ai_brand_color(theme);
-    let icon_dim = appearance.ui_font_size();
+    let icon_dim = appearance.ui_font_size() + 1.;
     let icon = ConstrainedBox::new(
         Icon::AgentMode
             .to_warpui_icon(warp_core::ui::theme::Fill::Solid(accent))
@@ -1227,24 +1369,81 @@ fn render_agent_label(app: &AppContext) -> Box<dyn Element> {
     let label = Text::new(
         "Agent".to_string(),
         appearance.ui_font_family(),
-        appearance.ui_font_size(),
+        appearance.ui_font_size() - 1.,
     )
-    .with_color(accent.into())
+    .with_style(Properties::default().weight(Weight::Bold))
+    .with_color(accent)
     .finish();
-    Container::new(
-        Flex::row()
-            .with_cross_axis_alignment(CrossAxisAlignment::Center)
-            .with_main_axis_size(MainAxisSize::Min)
-            .with_child(icon)
-            .with_child(
-                Container::new(label)
-                    .with_margin_left(6.)
-                    .finish(),
+
+    let mut row = Flex::row()
+        .with_cross_axis_alignment(CrossAxisAlignment::Center)
+        .with_main_axis_size(MainAxisSize::Min)
+        .with_child(icon)
+        .with_child(Container::new(label).with_margin_left(6.).finish());
+
+    if let Some(m) = mood {
+        let pill = render_agent_mood_pill(m, &appearance, accent);
+        row = row.with_child(Container::new(pill).with_margin_left(6.).finish());
+    }
+
+    if mood.is_some() {
+        if let Some(title) = working_on {
+            let arrow = Text::new(
+                "\u{2192} ".to_string(),
+                appearance.ui_font_family(),
+                appearance.ui_font_size() - 2.,
             )
-            .finish(),
+            .with_style(Properties::default().weight(Weight::Medium))
+            .with_color(accent)
+            .finish();
+            let title_text = Text::new(
+                title,
+                appearance.ui_font_family(),
+                appearance.ui_font_size() - 2.,
+            )
+            .with_style(Properties::default().weight(Weight::Medium))
+            .with_color(accent)
+            .finish();
+            let chip_row = Flex::row()
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_main_axis_size(MainAxisSize::Min)
+                .with_child(arrow)
+                .with_child(title_text)
+                .finish();
+            let chip = Container::new(chip_row)
+                .with_background(coloru_with_opacity(accent, 16))
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.)))
+                .with_padding_left(5.)
+                .with_padding_right(5.)
+                .with_padding_top(1.)
+                .with_padding_bottom(1.)
+                .with_margin_left(6.)
+                .finish();
+            row = row.with_child(chip);
+        }
+    }
+
+    let helper = Text::new(
+        "AI RESPONSE".to_string(),
+        appearance.ui_font_family(),
+        appearance.ui_font_size() - 1.,
     )
-    .with_margin_bottom(6.)
-    .finish()
+    .with_style(Properties::default().weight(Weight::Bold))
+    .with_color(blended_colors::text_main(theme, theme.background().into_solid()).into())
+    .finish();
+
+    row = row.with_child(Container::new(helper).with_margin_left(8.).finish());
+
+    Container::new(row.finish())
+        .with_background(coloru_with_opacity(accent, 12))
+        .with_border(Border::all(1.).with_border_color(coloru_with_opacity(accent, 55)))
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.)))
+        .with_padding_top(5.)
+        .with_padding_bottom(5.)
+        .with_padding_left(8.)
+        .with_padding_right(10.)
+        .with_margin_bottom(8.)
+        .finish()
 }
 
 fn should_render_stopped_output(props: Props, app: &AppContext) -> bool {

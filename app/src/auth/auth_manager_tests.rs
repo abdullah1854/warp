@@ -78,8 +78,8 @@ fn test_duplicate_redirect_for_logged_in_user_is_silently_ignored() {
         // The CSRF token must be single-use: successful validation clears it.
         AuthManager::handle(&app).update(&mut app, |auth_manager, _ctx| {
             assert!(
-                auth_manager.pending_auth_state.is_none(),
-                "pending_auth_state should be cleared after successful validation"
+                auth_manager.pending_auth_states.is_empty(),
+                "pending_auth_states should be cleared after successful validation"
             );
         });
 
@@ -129,6 +129,60 @@ fn test_stale_state_when_logged_out_emits_invalid_state_parameter() {
             saw_invalid_state.load(Ordering::Relaxed),
             "expected AuthFailed(InvalidStateParameter) when logged out and state does not match"
         );
+    });
+}
+
+/// Generating another login URL must not invalidate an earlier still-open
+/// browser tab. Users can hit "copy login URL" or start a second login attempt
+/// before the first browser redirect lands back in the app.
+#[test]
+fn test_multiple_pending_auth_states_are_accepted_independently() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let (first_payload, second_payload) =
+            AuthManager::handle(&app).update(&mut app, |auth_manager, _ctx| {
+                let first_state = auth_manager.generate_auth_state();
+                let second_state = auth_manager.generate_auth_state();
+
+                (
+                    AuthRedirectPayload {
+                        refresh_token: RefreshToken::new("first_refresh_token"),
+                        user_uid: Some(UserUid::new(TEST_USER_UID)),
+                        deleted_anonymous_user: Some(false),
+                        state: Some(first_state),
+                    },
+                    AuthRedirectPayload {
+                        refresh_token: RefreshToken::new("second_refresh_token"),
+                        user_uid: Some(UserUid::new(TEST_USER_UID)),
+                        deleted_anonymous_user: Some(false),
+                        state: Some(second_state),
+                    },
+                )
+            });
+
+        AuthManager::handle(&app).update(&mut app, |auth_manager, ctx| {
+            auth_manager.initialize_user_from_auth_payload(first_payload, true, ctx);
+        });
+
+        AuthManager::handle(&app).update(&mut app, |auth_manager, _ctx| {
+            assert_eq!(
+                auth_manager.pending_auth_states.len(),
+                1,
+                "only the consumed state should be removed"
+            );
+        });
+
+        AuthManager::handle(&app).update(&mut app, |auth_manager, ctx| {
+            auth_manager.initialize_user_from_auth_payload(second_payload, true, ctx);
+        });
+
+        AuthManager::handle(&app).update(&mut app, |auth_manager, _ctx| {
+            assert!(
+                auth_manager.pending_auth_states.is_empty(),
+                "all accepted states should be consumed"
+            );
+        });
     });
 }
 
@@ -187,15 +241,15 @@ fn test_log_out_clears_pending_auth_state() {
         AuthManager::handle(&app).update(&mut app, |auth_manager, ctx| {
             let _pending = auth_manager.generate_auth_state();
             assert!(
-                auth_manager.pending_auth_state.is_some(),
-                "precondition: generate_auth_state should populate pending_auth_state"
+                !auth_manager.pending_auth_states.is_empty(),
+                "precondition: generate_auth_state should populate pending_auth_states"
             );
 
             auth_manager.log_out(ctx);
 
             assert!(
-                auth_manager.pending_auth_state.is_none(),
-                "log_out should clear pending_auth_state"
+                auth_manager.pending_auth_states.is_empty(),
+                "log_out should clear pending_auth_states"
             );
         });
     });

@@ -65,6 +65,7 @@ fn create_handler(agent: &CLIAgent) -> Option<Box<dyn CLIAgentSessionHandler>> {
         | CLIAgent::Pi => Some(Box::new(DefaultSessionListener)),
         CLIAgent::Codex => Some(Box::new(CodexSessionHandler)),
         CLIAgent::Hermes
+        | CLIAgent::Grok
         | CLIAgent::Amp
         | CLIAgent::Droid
         | CLIAgent::Copilot
@@ -331,5 +332,11 @@ mod tests {
             payload: CLIAgentEventPayload::default(),
         };
         assert!(handler.handle_event(event).is_some());
+    }
+
+    #[test]
+    fn grok_has_no_session_listener_until_it_emits_a_supported_protocol() {
+        assert!(!is_agent_supported(&CLIAgent::Grok));
+        assert!(!agent_supports_rich_status(&CLIAgent::Grok));
     }
 }

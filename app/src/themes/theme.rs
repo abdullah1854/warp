@@ -84,6 +84,8 @@ pub enum ThemeKind {
     SolarizedLight,
     #[schemars(description = "Snowy")]
     Snowy,
+    #[schemars(description = "Soft Mono")]
+    SoftMono,
     #[schemars(description = "Gruvbox Light")]
     GruvboxLight,
     #[schemars(description = "Pink City")]
@@ -125,6 +127,7 @@ impl std::fmt::Display for ThemeKind {
             ThemeKind::Marble => "Marble",
             ThemeKind::PinkCity => "Pink City",
             ThemeKind::Snowy => "Snowy",
+            ThemeKind::SoftMono => "Soft Mono",
             ThemeKind::DarkCity => "Dark City",
             ThemeKind::RedRock => "Red Rock",
             ThemeKind::CyberWave => "Cyber Wave",
@@ -313,6 +316,7 @@ impl WarpThemeConfig {
             (ThemeKind::Marble, marble()),
             (ThemeKind::PinkCity, pink_city()),
             (ThemeKind::Snowy, snowy()),
+            (ThemeKind::SoftMono, soft_mono()),
             (ThemeKind::DarkCity, dark_city()),
             (ThemeKind::RedRock, red_rock()),
             (ThemeKind::CyberWave, cyber_wave()),

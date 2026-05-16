@@ -272,6 +272,19 @@ pub fn dark_theme() -> WarpTheme {
     )
 }
 
+pub(super) fn soft_mono() -> WarpTheme {
+    WarpTheme::new(
+        Fill::Solid(ColorU::from_u32(0x1C1C1EFF)),
+        ColorU::from_u32(0xD0D0D0FF),
+        Fill::Solid(ColorU::from_u32(0x9CA3AFFF)),
+        None,
+        Some(Details::Darker),
+        dark_mode_colors(),
+        None,
+        Some("Soft Mono".to_string()),
+    )
+}
+
 pub fn light_theme() -> WarpTheme {
     WarpTheme::new(
         Fill::Solid(ColorU::white()),

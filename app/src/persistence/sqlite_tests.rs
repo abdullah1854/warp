@@ -271,6 +271,7 @@ fn test_terminal_window_snapshot(vertical_tabs_panel_open: bool) -> WindowSnapsh
                     active_profile_id: None,
                     conversation_ids_to_restore: vec![],
                     active_conversation_id: None,
+                    pinned_block_snapshots_json: None,
                 }),
             }),
             default_directory_color: None,
@@ -328,6 +329,50 @@ fn test_sqlite_round_trips_vertical_tabs_panel_open() {
 }
 
 #[test]
+fn test_sqlite_round_trips_terminal_pane_pinned_blocks() {
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let database_path = tempdir.path().join("warp.sqlite");
+    let mut conn = setup_database(&database_path).expect("database should initialize");
+
+    let pinned_json = r#"{"block-a":{"short_title":"cargo test","is_ai":false,"exit_code":0,"command":"cargo test","pinned_at_unix_ms":1778919386000}}"#.to_string();
+    let mut window = test_terminal_window_snapshot(false);
+    match &mut window.tabs[0].root {
+        PaneNodeSnapshot::Leaf(leaf) => match &mut leaf.contents {
+            LeafContents::Terminal(terminal_snapshot) => {
+                terminal_snapshot.pinned_block_snapshots_json = Some(pinned_json.clone());
+            }
+            _ => panic!("expected terminal snapshot"),
+        },
+        _ => panic!("expected leaf snapshot"),
+    }
+
+    let app_state = AppState {
+        windows: vec![window],
+        active_window_index: Some(0),
+        block_lists: Default::default(),
+        running_mcp_servers: Default::default(),
+    };
+
+    save_app_state(&mut conn, &app_state).expect("app state should save");
+
+    let restored = read_sqlite_data(&mut conn, None)
+        .expect("app state should load")
+        .app_state;
+    match &restored.windows[0].tabs[0].root {
+        PaneNodeSnapshot::Leaf(leaf) => match &leaf.contents {
+            LeafContents::Terminal(terminal_snapshot) => {
+                assert_eq!(
+                    terminal_snapshot.pinned_block_snapshots_json.as_deref(),
+                    Some(pinned_json.as_str())
+                );
+            }
+            _ => panic!("expected restored terminal snapshot"),
+        },
+        _ => panic!("expected restored leaf snapshot"),
+    }
+}
+
+#[test]
 fn test_sqlite_round_trips_custom_vertical_tabs_title() {
     let tempdir = tempfile::tempdir().expect("tempdir should be created");
     let database_path = tempdir.path().join("warp.sqlite");
@@ -354,6 +399,7 @@ fn test_sqlite_round_trips_custom_vertical_tabs_title() {
                         active_profile_id: None,
                         conversation_ids_to_restore: vec![],
                         active_conversation_id: None,
+                        pinned_block_snapshots_json: None,
                     }),
                 }),
                 default_directory_color: None,

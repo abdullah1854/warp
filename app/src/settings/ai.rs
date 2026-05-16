@@ -1241,7 +1241,7 @@ define_settings_group!(AISettings, settings: [
         description: "Whether to show the \"Use Agent\" footer for terminal commands.",
     }
 
-    // Whether to render the CLI agent footer for commands like Claude, Codex, Gemini, etc.
+    // Whether to render the CLI agent footer for commands like Claude, Codex, Grok, Gemini, etc.
     // This is independent of the "Use Agent" footer setting.
     should_render_cli_agent_footer: ShouldRenderCLIAgentToolbar {
         type: bool,

@@ -1,13 +1,20 @@
 pub(super) mod user_persistence;
 
+use std::collections::VecDeque;
+use std::fs;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
 use std::result::Result as StdResult;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Result};
+use serde::{Deserialize, Serialize};
 use settings::Setting as _;
 use uuid::Uuid;
-use warp_core::channel::ChannelState;
+use warp_core::channel::{Channel, ChannelState};
 use warp_core::features::FeatureFlag;
 use warp_graphql::mutations::create_anonymous_user::{
     AnonymousUserType, CreateAnonymousUserResult,
@@ -92,14 +99,29 @@ pub type LoginGatedFeature = &'static str;
 
 type URLConstructorCallback = Box<dyn FnOnce(Option<&str>) -> String>;
 
+const PENDING_AUTH_STATES_FILE: &str = "pending_auth_states.json";
+const MAX_PENDING_AUTH_STATES: usize = 20;
+const PENDING_AUTH_STATE_TTL: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct PendingAuthState {
+    state: String,
+    created_at_unix_secs: u64,
+}
+
 /// AuthManager is a singleton model which manages the currently logged-in user's state.
 /// If you need to access the state, use `AuthStateProvider`.
 pub struct AuthManager {
     auth_state: Arc<AuthState>,
     server_api: Arc<ServerApi>,
     auth_client: Arc<dyn AuthClient>,
-    /// A generated state token that the web app must provide back to the client.
-    pending_auth_state: Option<String>,
+    /// Generated state tokens that the web app may provide back to the client.
+    ///
+    /// Multiple states may be valid at once because users can open more than one
+    /// login URL from the app, and a local OSS app can be restarted while the
+    /// browser flow is still in progress.
+    pending_auth_states: VecDeque<PendingAuthState>,
+    should_persist_pending_auth_states: bool,
 }
 
 impl AuthManager {
@@ -116,7 +138,8 @@ impl AuthManager {
             auth_state,
             server_api,
             auth_client,
-            pending_auth_state: None,
+            pending_auth_states: Self::load_pending_auth_states(),
+            should_persist_pending_auth_states: true,
         }
     }
 
@@ -131,7 +154,8 @@ impl AuthManager {
             auth_state,
             server_api: server_api.clone(),
             auth_client: server_api,
-            pending_auth_state: None,
+            pending_auth_states: VecDeque::new(),
+            should_persist_pending_auth_states: false,
         }
     }
 
@@ -553,10 +577,10 @@ impl AuthManager {
     /// it doesn't shut down any other user-dependent parts of the app.
     /// TODO(jeff): Can we move those pieces in here?
     pub(super) fn log_out(&mut self, ctx: &mut ModelContext<Self>) {
-        // Clear any dangling CSRF token from an auth flow that was started but never
-        // completed before this logout, so it can't be replayed against the next session
-        // in the same process.
-        self.pending_auth_state = None;
+        // Clear any dangling CSRF tokens from auth flows that were started but never
+        // completed before this logout, so they can't be replayed against the next session.
+        self.pending_auth_states.clear();
+        self.persist_pending_auth_states();
         self.set_and_persist(None, None, ctx);
     }
 
@@ -769,8 +793,30 @@ impl AuthManager {
     /// Generates a unique state parameter for the authentication flow.
     fn generate_auth_state(&mut self) -> String {
         let state = Uuid::new_v4().to_string();
-        self.pending_auth_state = Some(state.clone());
+        self.prune_pending_auth_states();
+        self.pending_auth_states.push_back(PendingAuthState {
+            state: state.clone(),
+            created_at_unix_secs: Self::now_unix_secs().unwrap_or_default(),
+        });
+        while self.pending_auth_states.len() > MAX_PENDING_AUTH_STATES {
+            self.pending_auth_states.pop_front();
+        }
+        self.persist_pending_auth_states();
         state
+    }
+
+    /// Returns the URL scheme to advertise to the web app for auth redirect URLs.
+    ///
+    /// For the OSS edition we advertise "warp" so that the production web login
+    /// pages (which may not yet recognize "warposs") render the normal login UI
+    /// instead of erroring out during browser verification. The resulting
+    /// `warp://auth/...` redirect can still be pasted into an OSS build via the
+    /// existing "paste token" fallback (paste does not enforce the scheme).
+    fn auth_redirect_scheme() -> &'static str {
+        match ChannelState::channel() {
+            Channel::Oss => "warp",
+            _ => ChannelState::url_scheme(),
+        }
     }
 
     pub fn sign_up_url(&mut self) -> String {
@@ -779,7 +825,7 @@ impl AuthManager {
             // TODO: we should probably be able to remove the public_beta flag
             "{}/signup/remote?scheme={}&state={}&public_beta=true",
             ChannelState::server_root_url(),
-            ChannelState::url_scheme(),
+            Self::auth_redirect_scheme(),
             state,
         )
     }
@@ -789,7 +835,7 @@ impl AuthManager {
         format!(
             "{}/login/remote?scheme={}&state={}",
             ChannelState::server_root_url(),
-            ChannelState::url_scheme(),
+            Self::auth_redirect_scheme(),
             state,
         )
     }
@@ -801,7 +847,7 @@ impl AuthManager {
         format!(
             "{}/upgrade?scheme={}&state={}",
             ChannelState::server_root_url(),
-            ChannelState::url_scheme(),
+            Self::auth_redirect_scheme(),
             state,
         )
     }
@@ -830,12 +876,101 @@ impl AuthManager {
     /// provided state matches; in that case the pending state is cleared so the
     /// CSRF token is single-use. A subsequent call with the same value will fail.
     fn consume_auth_state(&mut self, received_state: &str) -> bool {
-        if self.pending_auth_state.as_deref() == Some(received_state) {
-            self.pending_auth_state = None;
+        self.prune_pending_auth_states();
+        if let Some(index) = self
+            .pending_auth_states
+            .iter()
+            .position(|pending| pending.state == received_state)
+        {
+            self.pending_auth_states.remove(index);
+            self.persist_pending_auth_states();
             true
         } else {
             false
         }
+    }
+
+    fn pending_auth_states_path() -> PathBuf {
+        warp_core::paths::state_dir().join(PENDING_AUTH_STATES_FILE)
+    }
+
+    fn load_pending_auth_states() -> VecDeque<PendingAuthState> {
+        let path = Self::pending_auth_states_path();
+        let states = match fs::read_to_string(path) {
+            Ok(contents) => serde_json::from_str::<VecDeque<PendingAuthState>>(&contents)
+                .unwrap_or_else(|err| {
+                    log::warn!("Unable to parse pending auth states: {err:?}");
+                    VecDeque::new()
+                }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => VecDeque::new(),
+            Err(err) => {
+                log::warn!("Unable to read pending auth states: {err:?}");
+                VecDeque::new()
+            }
+        };
+        Self::pruned_pending_auth_states(states)
+    }
+
+    fn persist_pending_auth_states(&self) {
+        if !self.should_persist_pending_auth_states {
+            return;
+        }
+
+        let path = Self::pending_auth_states_path();
+        if let Some(parent) = path.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                log::warn!("Unable to create pending auth state directory: {err:?}");
+                return;
+            }
+        }
+
+        match serde_json::to_vec(&self.pending_auth_states) {
+            Ok(serialized) => match Self::write_private_file(&path, &serialized) {
+                Ok(()) => {}
+                Err(err) => log::warn!("Unable to persist pending auth states: {err:?}"),
+            },
+            Err(err) => {
+                log::warn!("Unable to serialize pending auth states: {err:?}");
+            }
+        }
+    }
+
+    fn prune_pending_auth_states(&mut self) {
+        self.pending_auth_states =
+            Self::pruned_pending_auth_states(std::mem::take(&mut self.pending_auth_states));
+    }
+
+    fn pruned_pending_auth_states(
+        mut states: VecDeque<PendingAuthState>,
+    ) -> VecDeque<PendingAuthState> {
+        let Some(now) = Self::now_unix_secs() else {
+            return states;
+        };
+        let cutoff = now.saturating_sub(PENDING_AUTH_STATE_TTL.as_secs());
+        states.retain(|pending| pending.created_at_unix_secs >= cutoff);
+        while states.len() > MAX_PENDING_AUTH_STATES {
+            states.pop_front();
+        }
+        states
+    }
+
+    fn write_private_file(path: &PathBuf, contents: &[u8]) -> std::io::Result<()> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+
+        let mut file = options.open(path)?;
+        file.write_all(contents)?;
+
+        Ok(())
+    }
+
+    fn now_unix_secs() -> Option<u64> {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .ok()
     }
 
     /// Returns whether an auth redirect that failed state validation should be

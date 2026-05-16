@@ -20,12 +20,17 @@ use crate::{
 use warp_core::settings::Setting;
 use warpui::{
     elements::{
-        Border, Clipped, Container, DropTarget, Element, Flex, Hoverable, ParentElement,
-        SavePosition, Stack,
+        Border, Clipped, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
+        DispatchEventResult, DropTarget, Element, EventHandler, Flex, Hoverable, ParentElement,
+        Radius, Rect, SavePosition, Stack, Text,
     },
     presenter::ChildView,
     AppContext, SingletonEntity,
 };
+
+// For quick chips styling (reuses the same neutral/surface palette as UDI context chips for visual consistency)
+use crate::ui_components::blended_colors;
+use warp_core::ui::theme::color::internal_colors;
 
 impl Input {
     /// Renders the terminal mode input when `FeatureFlag::AgentView` is enabled and there is no
@@ -62,6 +67,15 @@ impl Input {
             .render_universal_developer_input_prompt(&model, appearance, app);
 
         column.add_child(prompt_elements);
+
+        // Personal Quick-Chips row (daily favorites + context shortcuts) — right above the command input line.
+        // v1 implementation: fixed set (edit QUICK_COMMAND_CHIPS const to customize), beautiful UDI-matched styling,
+        // click-to-insert. Non-intrusive, always-visible, zero state, leverages existing editor + action paths.
+        column.add_child(
+            Container::new(self.render_quick_command_chips(appearance, app))
+                .with_margin_bottom(4.)
+                .finish(),
+        );
 
         let terminal_spacing = TerminalSettings::as_ref(app)
             .terminal_input_spacing(appearance.line_height_ratio(), app);
@@ -295,6 +309,138 @@ impl Input {
 
         SavePosition::new(column.finish(), &self.save_position_id()).finish()
     }
+
+    // === Personal Quick-Chips row implementation (v2) ===
+    // Thin, beautiful row of personal daily command favorites rendered directly above the input editor
+    // in Terminal/UDI mode (when AgentView not active). Reuses exact UDI chip paddings, surfaces,
+    // borders, and fonts for perfect visual harmony with existing context chips.
+    // Clicking a chip replaces the input buffer with the command (user hits Enter to run or edits first).
+    // v2: chips are grouped by purpose (git / build / shell) with thin vertical separators in between.
+    // To customize: edit the QUICK_COMMAND_CHIP_GROUPS const below.
+    // Note: chips use a fallback "lively" resting style (slightly stronger background + brighter border)
+    // rather than a true hover state, because true hover requires a per-chip `MouseStateHandle` to be
+    // stored on the `Input` struct (in `input.rs`), which is out of this file's scope.
+    // Future: per-workspace persistence, true MouseState-driven hover, command-family accent colors,
+    // integrate into render_agent_input + classic, dynamic/smart chips (current branch, open file).
+    const QUICK_COMMAND_CHIP_GROUPS: &[&[(&'static str, &'static str)]] = &[
+        // Group A: git
+        &[
+            ("git st", "git status"),
+            ("git diff", "git diff"),
+            ("git log -5", "git log --oneline -n 5"),
+            ("git push", "git push"),
+        ],
+        // Group B: build
+        &[
+            ("cargo ck", "cargo check"),
+            ("cargo clippy", "cargo clippy"),
+        ],
+        // Group C: shell
+        &[("ls -la", "ls -la"), ("clear", "clear")],
+    ];
+
+    fn render_quick_command_chips(
+        &self,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let mut row = Flex::row().with_cross_axis_alignment(CrossAxisAlignment::Center);
+        let groups = Self::QUICK_COMMAND_CHIP_GROUPS;
+        for (group_idx, group) in groups.iter().enumerate() {
+            if group_idx > 0 {
+                // Visual separator between groups: 1px wide x ~14px tall vertical line.
+                row.add_child(Self::render_quick_chip_separator(appearance));
+            }
+            for &(label, command) in group.iter() {
+                row.add_child(Self::render_one_quick_chip(label, command, appearance));
+            }
+        }
+        row.finish()
+    }
+
+    fn render_quick_chip_separator(appearance: &Appearance) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let line = Rect::new()
+            .with_background_color(theme.outline().into())
+            .finish();
+        let sized = ConstrainedBox::new(line)
+            .with_width(1.0)
+            .with_height(14.0)
+            .finish();
+        Container::new(sized).with_horizontal_margin(6.).finish()
+    }
+
+    fn render_one_quick_chip(
+        label: &'static str,
+        command: &'static str,
+        appearance: &Appearance,
+    ) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let font_size = appearance.monospace_font_size() - 1.0;
+        let font_family = appearance.monospace_font_family();
+
+        // Light themes made the original chips read as disabled. Use main text and
+        // a foreground wash so the row stays visible without looking like primary UI.
+        let text_color = blended_colors::text_main(theme, theme.background().into_solid());
+
+        let text = Text::new_inline(label, font_family, font_size)
+            .with_color(text_color.into())
+            .with_style(warpui::fonts::Properties::default().weight(warpui::fonts::Weight::Bold))
+            .with_line_height_ratio(appearance.line_height_ratio())
+            .finish();
+
+        // Fallback "lively" resting style (see header comment). Background bumped from 8 -> 12
+        // and border bumped from neutral_5 -> neutral_6 so chips read as interactive without
+        // needing a real hover state.
+        let inner_chip = Container::new(text)
+            .with_background(theme.foreground().with_opacity(12))
+            .with_border(Border::all(1.0).with_border_color(internal_colors::neutral_6(theme)))
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.0)))
+            .with_vertical_padding(spacing::UDI_CHIP_VERTICAL_PADDING)
+            .with_horizontal_padding(spacing::UDI_CHIP_HORIZONTAL_PADDING)
+            .finish();
+
+        // Destructive accent: 2px error-color left edge (visually layered on outside).
+        // Today's chip set has no destructive entries — future-proofs the row.
+        let chip = if is_destructive_command(command) {
+            Container::new(inner_chip)
+                .with_border(
+                    Border::left(2.0).with_border_color(crate::ai::blocklist::error_color(theme)),
+                )
+                .with_margin_right(spacing::UDI_CHIP_MARGIN)
+                .finish()
+        } else {
+            Container::new(inner_chip)
+                .with_margin_right(spacing::UDI_CHIP_MARGIN)
+                .finish()
+        };
+
+        EventHandler::new(chip)
+            .on_left_mouse_down(move |ctx, _app, _pos| {
+                ctx.dispatch_typed_action(InputAction::InsertQuickCommand(command));
+                DispatchEventResult::StopPropagation
+            })
+            .finish()
+    }
+}
+
+/// Returns true when `cmd` contains a known destructive shell pattern. Case-insensitive
+/// substring match — chips matching these get an error-tinted left edge accent so the row
+/// stays future-proof when destructive chips are added.
+fn is_destructive_command(cmd: &str) -> bool {
+    let lower = cmd.to_ascii_lowercase();
+    const DESTRUCTIVE_PATTERNS: &[&str] = &[
+        "rm -rf",
+        "rm -fr",
+        "git push --force",
+        "git push -f",
+        "git reset --hard",
+        "git clean -fd",
+        "docker system prune",
+        "kubectl delete",
+        "drop table",
+    ];
+    DESTRUCTIVE_PATTERNS.iter().any(|p| lower.contains(p))
 }
 
 pub mod styles {
@@ -303,5 +449,25 @@ pub mod styles {
 
     pub fn default_border_color(theme: &WarpTheme) -> ColorU {
         theme.outline().into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_destructive_command;
+
+    #[test]
+    fn destructive_positive_cases() {
+        assert!(is_destructive_command("rm -rf /tmp/foo"));
+        assert!(is_destructive_command("git push --force"));
+        assert!(is_destructive_command("git reset --hard HEAD~1"));
+        assert!(is_destructive_command("DROP TABLE users"));
+        assert!(is_destructive_command("kubectl delete pod my-pod"));
+    }
+
+    #[test]
+    fn destructive_negative_cases() {
+        assert!(!is_destructive_command("git status"));
+        assert!(!is_destructive_command("ls -la"));
     }
 }

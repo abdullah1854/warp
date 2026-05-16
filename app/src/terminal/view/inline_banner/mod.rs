@@ -376,17 +376,13 @@ fn render_inline_block_list_banner(
 
     banner.add_child(end_banner_flex.finish());
 
+    // fork: toned-down so onboarding/CTA banners don't scream
     let background = match style {
-        InlineBannerStyle::CallToAction => theme.accent().with_opacity(80),
-        InlineBannerStyle::Recommendation => theme.surface_2(),
-        InlineBannerStyle::LowPriority => {
-            theme
-                .accent()
-                .with_opacity(40)
-                .blend(&crate::themes::theme::Fill::Solid(ColorU::new(
-                    0, 0, 0, 153,
-                )))
+        InlineBannerStyle::CallToAction => {
+            theme.surface_2().blend(&theme.accent().with_opacity(28))
         }
+        InlineBannerStyle::Recommendation => theme.surface_2(),
+        InlineBannerStyle::LowPriority => theme.surface_1().blend(&theme.accent().with_opacity(18)),
         InlineBannerStyle::VeryLowPriority => {
             crate::themes::theme::Fill::Solid(ColorU::new(0, 0, 0, 51))
         }
