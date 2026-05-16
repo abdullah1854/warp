@@ -328,7 +328,7 @@ impl RemoteCodebaseIndexModel {
         statuses: &[RemoteCodebaseIndexStatusWithPath],
     ) -> bool {
         let status_count = statuses.len();
-        log::info!(
+        log::debug!(
             "[Remote codebase indexing] Client received bootstrap codebase index statuses snapshot: host_id={host_id} status_count={status_count}"
         );
         for status_with_path in statuses {
@@ -382,20 +382,15 @@ impl RemoteCodebaseIndexModel {
         if self.statuses.get(&remote_path) == Some(&status) {
             return false;
         }
-        log::info!(
-            "[Remote codebase indexing] Client applying codebase index status update: host_id={} state={:?} has_root_hash={} embedding_config={:?}",
+        log::debug!(
+            "[Remote codebase indexing] Client applying codebase index status update: host_id={} repo_path={} state={:?} has_root_hash={} embedding_config={:?}",
             remote_path.host_id,
+            status.repo_path,
             status.state,
             status
                 .root_hash
                 .as_deref()
                 .is_some_and(|root_hash| !root_hash.is_empty()),
-            status.embedding_config,
-        );
-        log::debug!(
-            "[Remote codebase indexing] Client applying codebase index status update: repo_path={} state={:?} embedding_config={:?}",
-            status.repo_path,
-            status.state,
             status.embedding_config,
         );
         self.statuses.insert(remote_path, status);

@@ -38,6 +38,7 @@ message ClientMessage {
     DropCodebaseIndex drop_codebase_index = 22;
     GetFragmentMetadataFromHash get_fragment_metadata_from_hash = 23;
     ResyncCodebase resync_codebase = 24;
+    TriggerCodebaseIncrementalSync trigger_codebase_incremental_sync = 25;
   }
 }
 // Top-level envelope for all server → client messages.
@@ -339,6 +340,10 @@ message IndexCodebase {
   string auth_token = 2;
 }
 message ResyncCodebase {
+  string repo_path = 1;
+  string auth_token = 2;
+}
+message TriggerCodebaseIncrementalSync {
   string repo_path = 1;
   string auth_token = 2;
 }
