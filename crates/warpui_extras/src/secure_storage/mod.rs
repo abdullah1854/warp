@@ -74,6 +74,30 @@ pub fn register_with_fallback(
     });
 }
 
+/// Registers a macOS Secure Storage provider that stores values in
+/// encrypted files under `fallback_dir` and never accesses the macOS
+/// keychain.
+///
+/// This is intended for builds (e.g. `warpOSS`) whose code signature is
+/// not stable between rebuilds, which would otherwise cause the macOS
+/// keychain to prompt the user on every launch. Any pre-existing values
+/// in the keychain will be ignored; callers should be prepared to ask
+/// the user to log in / re-enter secrets again after switching to this
+/// backend.
+#[cfg(target_os = "macos")]
+pub fn register_with_fallback(
+    service_name: &str,
+    fallback_dir: std::path::PathBuf,
+    ctx: &mut warpui::AppContext,
+) {
+    ctx.add_singleton_model(|_| -> Model {
+        Box::new(imp::SecureStorage::new_with_fallback(
+            service_name,
+            fallback_dir,
+        ))
+    });
+}
+
 /// Registers a Windows-native Secure Storage provider
 /// that uses the provided directory to store data in encrypted files.
 #[cfg(target_os = "windows")]

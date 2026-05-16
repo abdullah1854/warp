@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")"/.. && pwd)"
+cd "${REPO_ROOT}"
+
+echo "Running cargo fmt..."
+cargo fmt -- --check
+
+echo "Running clippy for default workspace members..."
+cargo clippy --all-targets --tests -- -D warnings
+
+echo "Fast checks passed. Run ./script/presubmit before final review."

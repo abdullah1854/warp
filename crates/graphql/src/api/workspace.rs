@@ -1,4 +1,9 @@
 use crate::schema;
+use serde::{
+    de::{self, Visitor},
+    Deserialize, Deserializer, Serialize, Serializer,
+};
+use std::fmt;
 
 use super::billing::{BillingMetadata, BonusGrantsInfo};
 
@@ -202,13 +207,79 @@ pub struct SecretRedactionSettings {
     pub regexes: Vec<SecretRedactionRegex>,
 }
 
-#[derive(cynic::Enum, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub enum AdminEnablementSetting {
     Disable,
     Enable,
     RespectUserSetting,
-    #[cynic(fallback)]
     Other(String),
+}
+
+impl cynic::Enum for AdminEnablementSetting {
+    type SchemaType = schema::AdminEnablementSetting;
+}
+
+impl Serialize for AdminEnablementSetting {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(match self {
+            AdminEnablementSetting::Disable => "DISABLE",
+            AdminEnablementSetting::Enable => "ENABLE",
+            AdminEnablementSetting::RespectUserSetting => "RESPECT_USER_SETTING",
+            AdminEnablementSetting::Other(value) => value,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for AdminEnablementSetting {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct AdminEnablementSettingVisitor;
+
+        impl Visitor<'_> for AdminEnablementSettingVisitor {
+            type Value = AdminEnablementSetting;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an AdminEnablementSetting enum string or boolean")
+            }
+
+            fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(if value {
+                    AdminEnablementSetting::Enable
+                } else {
+                    AdminEnablementSetting::Disable
+                })
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(match value {
+                    "DISABLE" => AdminEnablementSetting::Disable,
+                    "ENABLE" => AdminEnablementSetting::Enable,
+                    "RESPECT_USER_SETTING" => AdminEnablementSetting::RespectUserSetting,
+                    _ => AdminEnablementSetting::Other(value.to_string()),
+                })
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                self.visit_str(&value)
+            }
+        }
+
+        deserializer.deserialize_any(AdminEnablementSettingVisitor)
+    }
 }
 
 #[derive(cynic::Enum, Clone, Debug)]

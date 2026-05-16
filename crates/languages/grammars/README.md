@@ -1,5 +1,5 @@
 # Language Grammars
-Example of how to add a new language grammar: https://github.com/warpdotdev/warp-internal/pull/11501/files
+To add a new language grammar, add the grammar crate dependency, update the language configuration in this directory, and include examples from the language's upstream parser or editor integrations.
 
 ## TSLanguage
 We need a [TSLanguage](https://tree-sitter.github.io/tree-sitter/using-parsers#the-basic-objects) object to parse a source code file. We use open-source libraries that provide functions that create these objects. These functions are usually written in C but we can use them in Rust crates.

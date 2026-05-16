@@ -1,0 +1,52 @@
+[package]
+name = "browser_mcp"
+version = "0.1.0"
+edition = "2021"
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Bundled local MCP server exposing a headless Chromium browser to Warp's AI agents."
+
+[features]
+# Integration tests that require a system Chrome/Chromium install. Match the
+# in-repo convention used by warpui_core/repo_metadata for tests with
+# external-system dependencies.
+integration_tests = []
+
+[[bin]]
+name = "warp-browser-mcp"
+path = "src/main.rs"
+
+[lib]
+name = "browser_mcp"
+path = "src/lib.rs"
+
+[dependencies]
+# Headless Chrome over CDP. Pinned to the latest published version on
+# crates.io (deny.toml: bans.wildcards = "deny"). Tokio is hardwired into
+# chromiumoxide >= 0.9 — there is no runtime feature flag.
+chromiumoxide = "0.9.1"
+
+# rmcp is already a workspace dependency (root Cargo.toml). `server` enables
+# the ServerHandler trait + #[tool_router]/#[tool]/#[tool_handler] macros;
+# `transport-io` provides the stdio() helper.
+rmcp = { workspace = true, features = ["server", "transport-io", "macros"] }
+
+# Workspace-shared
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+futures = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tracing = { workspace = true }
+# Not in workspace deps — pinned locally, matching the version used by
+# crates/serve-wasm/Cargo.toml.
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

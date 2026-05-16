@@ -595,6 +595,12 @@ pub fn init(app: &mut AppContext) {
             id!("Terminal") & ne!("TerminalView_BlockSelectionCardinality", "None"),
         ),
         EditableBinding::new(
+            "terminal:copy_bookmarked_blocks_as_markdown",
+            "Copy bookmarked blocks as Markdown",
+            TerminalAction::CopyBookmarkedBlocksAsMarkdown,
+        )
+        .with_context_predicate(id!("Terminal") & id!("TerminalView_NonEmptyBlockList")),
+        EditableBinding::new(
             "terminal:find",
             "Find within selected block",
             TerminalAction::ShowFindBar,

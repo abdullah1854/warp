@@ -31,7 +31,9 @@ use strum_macros::EnumIter;
 use warp_core::ui::appearance::Appearance;
 use warp_core::ui::Icon;
 
+pub mod builtin;
 pub mod manager;
+pub mod screenshot_capture;
 pub mod templatable_manager;
 #[cfg(not(target_family = "wasm"))]
 pub use templatable_manager::McpIntegration;

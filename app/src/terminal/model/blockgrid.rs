@@ -370,6 +370,7 @@ impl BlockGrid {
     pub fn start(&mut self) {
         self.started = true;
         self.start_time = Some(Instant::now());
+        self.grid_handler_mut().set_grid_settled(false);
     }
 
     pub(in crate::terminal) fn grid_storage(&self) -> &GridStorage {
@@ -957,10 +958,12 @@ impl ansi::Handler for BlockGrid {
 
     fn on_finish_byte_processing(&mut self, input: &ansi::ProcessorInput<'_>) {
         self.ansi_handler().on_finish_byte_processing(input);
+        self.grid_handler_mut().set_grid_settled(true);
     }
 
     fn on_reset_grid(&mut self) {
         self.ansi_handler().on_reset_grid();
+        self.grid_handler_mut().set_grid_settled(false);
     }
 
     fn handle_completed_iterm_image(&mut self, image: ITermImage) {

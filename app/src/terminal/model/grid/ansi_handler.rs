@@ -1250,6 +1250,8 @@ impl ansi::Handler for GridHandler {
                 "the alt screen grid should never put any rows in flat storage"
             );
         }
+
+        self.set_grid_settled(true);
     }
 
     fn on_reset_grid(&mut self) {
@@ -1263,6 +1265,8 @@ impl ansi::Handler for GridHandler {
             }
             ResetGridChecks::Disabled => (),
         }
+
+        self.set_grid_settled(false);
     }
 
     fn handle_completed_iterm_image(&mut self, image: ITermImage) {

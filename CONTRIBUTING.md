@@ -27,8 +27,8 @@ Warp's contribution model is shaped by [Oz](https://oz.warp.dev), an agent that 
 
 The Warp team applies one of the following labels when an issue is ready for contribution:
 
-- **`ready-to-spec`** — The problem is understood but the design is open. Open a spec PR with a *product spec* (`product.md`) and a *tech spec* (`tech.md`) under [`specs/`](specs/) — see [Opening a Spec PR](#opening-a-spec-pr) for what goes in each. This label is **reserved for feature requests**.
-- **`ready-to-implement`** — The issue is ready for a code PR. For bugs, this means the report is sufficiently reproducible or actionable and the likely fix does not need a spec, mocks, or deeper investigation.
+- **`ready-to-spec`** — The problem is understood but the design is open. Open a spec PR with a *product spec* (`PRODUCT.md`) and a *tech spec* (`TECH.md`) under [`specs/`](specs/) — see [Opening a Spec PR](#opening-a-spec-pr) for what goes in each. This label is **reserved for feature requests**.
+- **`ready-to-implement`** — The design is settled. Open a code PR. **All triaged bug reports are implicitly `ready-to-implement`** once accepted — you don't need to wait for an explicit label on a confirmed bug.
 - **`needs-mocks`** — Design mocks are required before implementation can begin. Wait for the Warp team to land them.
 
 Anyone can pick up a ready issue — readiness labels are not assignments, and the best implementation wins through normal review. If an issue has been sitting un-triaged or you'd like readiness re-evaluated, mention **@oss-maintainers** in a comment to flag it for the team.
@@ -40,7 +40,7 @@ Steps owned by you (the contributor) are shown in yellow; steps owned by the War
 ```mermaid
 flowchart TD
     A[File an issue] --> B{Warp team triages}
-    B -- ready-to-spec<br/>(feature requests) --> C[Open spec PR<br/>product.md + tech.md]
+    B -- ready-to-spec<br/>(feature requests) --> C[Open spec PR<br/>PRODUCT.md + TECH.md]
     B -- needs-mocks --> D[Design mocks produced]
     D --> E[Open code PR]
     C -- specs approved --> E
@@ -88,21 +88,21 @@ Automated triage may add informational labels (`area:*`, `repro:*`, etc.). Those
 
 Issues labeled `ready-to-spec` need a spec before code can begin. A spec consists of two short documents committed under [`specs/GH<issue-number>/`](specs/):
 
-- **`product.md`** (the *product spec*) — Defines the desired behavior from the consumer's perspective (the user, an API caller, a CLI user, etc.) and stays out of implementation detail. The core is a numbered list of **testable behavior invariants** covering the happy path, user-visible states, inputs and responses, and edge cases (empty / error / loading, cancellation, offline, permission denied, races, accessibility). Optional sections: problem statement, goals / non-goals, Figma link, open questions.
-- **`tech.md`** (the *tech spec*) — The implementation plan, grounded in this codebase. Required sections: **Context** (the current system and relevant files with line references), **Proposed changes** (modules touched, new types / APIs / state, data flow, tradeoffs), and **Testing and validation** (how each invariant from the product spec will be verified). Optional: end-to-end flow, Mermaid diagrams, risks, parallelization, follow-ups.
+- **`PRODUCT.md`** (the *product spec*) — Defines the desired behavior from the consumer's perspective (the user, an API caller, a CLI user, etc.) and stays out of implementation detail. The core is a numbered list of **testable behavior invariants** covering the happy path, user-visible states, inputs and responses, and edge cases (empty / error / loading, cancellation, offline, permission denied, races, accessibility). Optional sections: problem statement, goals / non-goals, Figma link, open questions.
+- **`TECH.md`** (the *tech spec*) — The implementation plan, grounded in this codebase. Required sections: **Context** (the current system and relevant files with line references), **Proposed changes** (modules touched, new types / APIs / state, data flow, tradeoffs), and **Testing and validation** (how each invariant from the product spec will be verified). Optional: end-to-end flow, Mermaid diagrams, risks, parallelization, follow-ups.
 
 To open a spec PR:
 
-1. Add `specs/GH<issue-number>/product.md` and `specs/GH<issue-number>/tech.md`. See [`specs/GH408/`](specs/GH408/), [`specs/GH1063/`](specs/GH1063/), and [`specs/GH1066/`](specs/GH1066/) for examples of well-structured specs, and browse the rest of [`specs/`](specs/) for more. The [`/write-product-spec`](.agents/skills/write-product-spec/SKILL.md) and [`/write-tech-spec`](.agents/skills/write-tech-spec/SKILL.md) skills are available to scaffold these for you.
+1. Add `specs/GH<issue-number>/PRODUCT.md` and `specs/GH<issue-number>/TECH.md`. See [`specs/GH408/`](specs/GH408/), [`specs/GH1063/`](specs/GH1063/), and [`specs/GH1066/`](specs/GH1066/) for examples of well-structured specs, and browse the rest of [`specs/`](specs/) for more. The [`/write-product-spec`](.agents/skills/write-product-spec/SKILL.md) and [`/write-tech-spec`](.agents/skills/write-tech-spec/SKILL.md) skills are available to scaffold these for you.
 2. Use the PR as the home for product and technical discussion.
 3. Once the specs are approved, implementation generally continues on the same PR. In rarer cases — for example, if a large spec is merged on its own so the implementation can be broken up — it can move to a linked follow-up PR.
 
 ## Opening a Code PR
 
-For issues labeled `ready-to-implement`:
+For issues labeled `ready-to-implement` (this includes any triaged bug):
 
 1. Branch from `master`.
-2. Implement the change and add tests (see [Testing](#testing)).
+2. Implement the change and add tests (see [Testing](#testing) and [`docs/testing.md`](docs/testing.md)).
 3. Run `./script/presubmit` and fix any failures before pushing.
 4. Open a PR using the [pull request template](.github/pull_request_template.md) and add a changelog entry (`CHANGELOG-NEW-FEATURE`, `CHANGELOG-IMPROVEMENT`, or `CHANGELOG-BUG-FIX`); omit only for docs-only or refactoring-only changes.
 5. Keep the PR focused on a single logical change and merge `master` in before the PR enters review.
@@ -128,11 +128,12 @@ You do not need to manually request reviewers at any stage. After pushing change
 
 ## Development Setup
 
-See [README.md](README.md) and [WARP.md](WARP.md) for the full engineering guide. Quick start:
+See [README.md](README.md), [WARP.md](WARP.md), and the public [developer cheatsheet](docs/dev-cheatsheet.md) for the full engineering guide. Quick start:
 
 ```bash
 ./script/bootstrap   # platform-specific setup
-cargo run            # build and run Warp
+./script/run         # build and run Warp
+./script/check-fast  # quick local validation while iterating
 ./script/presubmit   # fmt, clippy, and tests
 ```
 
@@ -150,7 +151,15 @@ You can run the app locally using `./script/run` - see [WARP.md](WARP.md) for mo
 - **Algorithmic or non-trivial logic** needs unit tests.
 - **User-facing flows** should have end-to-end coverage under [`crates/integration/`](crates/integration/) whenever the behavior can be exercised that way. The bar is high-quality coverage of the changes you ship — with agent-driven development the expectation is more integration tests, not just coverage of P0 paths. If a flow is worth shipping, it's usually worth an integration test.
 
-Run unit tests with `cargo nextest run`.
+Run unit tests with `cargo nextest run`. See [WARP.md](WARP.md) and the [Testing Guide](docs/testing.md) for more detail.
+
+## Server API Dependencies
+
+Some client features depend on Warp backend APIs that are not part of this repository. If your change adds or relies on backend behavior, follow the [Server API Guide](docs/server-api.md), keep unsupported states explicit, and document the dependency in the PR template.
+
+## Release and Changelog Notes
+
+User-visible changes usually need a changelog entry in the PR template. See the public [Release Process](docs/release-process.md) for channel, changelog, cherry-pick, and fork-friendly CI expectations.
 
 ## Code Style
 

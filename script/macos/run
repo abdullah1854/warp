@@ -46,6 +46,7 @@ WARP_ARGS=()
 export FRAMEWORK_OVERRIDE="dev"
 
 PARAMS=""
+BUILD_PROFILE_DIR="debug"
 while (( "$#" )); do
   case "$1" in
     --)
@@ -64,6 +65,7 @@ while (( "$#" )); do
       else
           WARP_APP_PATH="target/release/bundle/osx/WarpOss.app"
       fi
+      BUILD_PROFILE_DIR="release"
       PARAMS="$PARAMS $1"
       shift
       ;;
@@ -75,6 +77,7 @@ while (( "$#" )); do
       else
           WARP_APP_PATH="target/${PROFILE}/bundle/osx/WarpOss.app"
       fi
+      BUILD_PROFILE_DIR="$PROFILE"
       PARAMS="$PARAMS --profile $PROFILE"
       ;;
     --open_with_launchd)
@@ -99,6 +102,11 @@ echo "Bundling app (bin: $WARP_BIN_NAME)..."
 cargo bundle --bin "$WARP_BIN_NAME" --features "$FEATURES" $PARAMS
 echo "Successfully bundled..."
 popd > /dev/null
+
+echo "Bundling Browser MCP helper..."
+cargo build -p browser_mcp --bin warp-browser-mcp $PARAMS
+cp "target/${BUILD_PROFILE_DIR}/warp-browser-mcp" "$WARP_APP_PATH/Contents/MacOS/warp-browser-mcp"
+chmod 755 "$WARP_APP_PATH/Contents/MacOS/warp-browser-mcp"
 
 if [[ ",$FEATURES," =~ ",cocoa_sentry," ]]; then
   echo "Copying Sentry framework into app bundle..."
@@ -127,8 +135,9 @@ if [[ ",$FEATURES," =~ ",heap_usage_tracking," ]]; then
 fi
 
 echo "Codesigning app..."
-SIGNING_CERT="$(security find-identity -p codesigning -v | grep "Apple Development" | awk '{print $2}' | head -1)"
-codesign --force --deep --options runtime --sign "${SIGNING_CERT:--}" "$WARP_APP_PATH" --entitlements script/Debug-Entitlements.plist
+SIGNING_CERT="$(security find-identity -p codesigning -v | grep "Apple Development" | grep -v "(CSSMERR" | awk '{print $2}' | head -1)"
+xattr -cr "$WARP_APP_PATH"
+codesign --force --deep --options runtime --entitlements script/Debug-Entitlements.plist --sign "${SIGNING_CERT:--}" "$WARP_APP_PATH"
 
 if [ "$DONT_OPEN" = false ] ; then
     if  [ "$OPEN_WITH_LAUNCHD" = true ]; then

@@ -1442,10 +1442,17 @@ impl View for RequestedCommandView {
                     .as_ref()
                     .and_then(|status| status.finished_result().map(|result| &result.result))
             {
-                // If we have a result, show the JSON response.
+                // If we have a result, show a human-readable rendering.
+                // Image content (e.g. browser screenshots) is captured to disk
+                // and replaced with a `[image: ..., saved to <path>]` marker
+                // instead of inlining megabytes of base64. See
+                // `app/src/ai/mcp/screenshot_capture.rs` for the format.
                 let result_text = match result {
-                    CallMCPToolResult::Success { result } => serde_json::to_string_pretty(result)
-                        .unwrap_or_else(|_| "Error formatting JSON".to_string()),
+                    CallMCPToolResult::Success { result } => {
+                        crate::ai::mcp::screenshot_capture::render_mcp_tool_result_for_display(
+                            result,
+                        )
+                    }
                     CallMCPToolResult::Error(error) => {
                         format!("Error: {error}")
                     }

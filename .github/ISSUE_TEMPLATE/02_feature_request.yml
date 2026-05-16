@@ -11,18 +11,25 @@ body:
         - label: "I have [searched Warp docs](https://docs.warp.dev) and my feature is not there"
           required: true
   - type: textarea
-    id: "describe-solution"
+    id: "problem"
     attributes:
-      label: "Describe the solution you'd like?"
-      description: "A clear and concise description of what you want to happen."
+      label: "What problem are you trying to solve?"
+      description: "Describe the user-facing problem or workflow gap before proposing an implementation."
+      placeholder: "I'm always frustrated when [...]"
     validations:
       required: true
   - type: textarea
-    id: "related-to-problem"
+    id: "desired-behavior"
     attributes:
-      label: "Is your feature request related to a problem? Please describe."
-      description: "A clear and concise description of what the problem is."
-      placeholder: "I'm always frustrated when [...]"
+      label: "What would you like to happen?"
+      description: "Describe the desired behavior, workflow, or outcome."
+    validations:
+      required: true
+  - type: textarea
+    id: "alternatives"
+    attributes:
+      label: "Alternatives considered"
+      description: "Describe any current workarounds, related tools, or alternate designs you considered."
     validations:
       required: false
   - type: textarea

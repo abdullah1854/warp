@@ -342,6 +342,14 @@ struct ProcessorState {
     apc_data: Vec<u8>,
     tmux_control_mode: Option<TmuxControlMode>, // Present if control mode is active
     sync_output: SyncOutputState,
+    /// `true` if `finish_sync_output` ran during the current `parse_bytes` call.
+    /// Reset on every entry into the public `parse_bytes`. Read by the PTY
+    /// event loop so it can avoid double-firing a redraw wakeup: when a sync
+    /// frame flushes inline, `unset_mode(SyncOutput)` already enqueues a
+    /// wakeup via the terminal model, and a second one races
+    /// `on_finish_byte_processing`, painting a partial first frame.
+    /// See specs/tui-first-frame-corruption/TECH.md (Cause A).
+    sync_output_just_flushed: bool,
 }
 
 /// The processor wraps a [`VteParser`] to ultimately call methods on a Handler.
@@ -359,6 +367,7 @@ impl Default for Processor {
                 apc_data: vec![],
                 tmux_control_mode: None,
                 sync_output: SyncOutputState::Inactive,
+                sync_output_just_flushed: false,
             },
             parser: VteParser::new(),
         }
@@ -379,6 +388,10 @@ impl Processor {
         H: Handler,
         W: io::Write,
     {
+        // Reset per-call bookkeeping. `sync_output_just_flushed` is true only
+        // when a sync frame flushed during *this* call; a later caller asking
+        // about a previous call would race the redraw wakeup.
+        self.state.sync_output_just_flushed = false;
         self.parse_bytes_internal(
             handler,
             ProcessorInput {
@@ -558,12 +571,29 @@ impl Processor {
         // the 'Set Mode' escape sequence because we could have terminated the update due
         // to a timeout (in which case we won't have that escape sequence).
         handler.unset_mode(Mode::SyncOutput);
+
+        // Mark that a sync frame flushed during the current `parse_bytes` so
+        // the PTY event loop can suppress its own redraw wakeup. The
+        // `unset_mode` call above already enqueued one via the terminal
+        // model's `unset_mode` handler; firing a second one races
+        // `on_finish_byte_processing` and paints a partial frame.
+        // See specs/tui-first-frame-corruption/TECH.md.
+        self.state.sync_output_just_flushed = true;
     }
 
     /// Returns the number of bytes buffered as part of the
     /// ongoing synchronous update, if any.
     pub fn sync_output_buffer_len(&self) -> Option<usize> {
         self.state.sync_output.buffer_len()
+    }
+
+    /// Returns `true` if a synchronized-output frame finished flushing during
+    /// the most recent `parse_bytes` call. Callers driving the parser from a
+    /// PTY event loop can read this to avoid firing a redundant redraw
+    /// wakeup: `finish_sync_output` invokes `unset_mode(SyncOutput)` which
+    /// already enqueues a wakeup via the terminal model.
+    pub fn sync_output_just_flushed(&self) -> bool {
+        self.state.sync_output_just_flushed
     }
 
     /// Returns the amount of time that should be waited for

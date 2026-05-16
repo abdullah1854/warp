@@ -2541,6 +2541,40 @@ fn test_bookmark_blocks_navigation() {
     })
 }
 
+#[test]
+fn test_copy_bookmarked_blocks_as_markdown() {
+    App::test((), |mut app| async move {
+        initialize_app_for_terminal_view(&mut app);
+
+        let terminal = add_window_with_terminal(&mut app, None);
+        terminal.update(&mut app, |view, ctx| {
+            {
+                let mut model = view.model.lock();
+                model.simulate_block("first command", "first output");
+                model.simulate_block("second command", "second output");
+                model.simulate_block("third command", "third output");
+            }
+
+            view.bookmark_block(&BlockIndex::from(3), ctx);
+            view.bookmark_block(&BlockIndex::from(1), ctx);
+            view.copy_bookmarked_blocks_as_markdown(ctx);
+
+            assert_eq!(
+                read_from_clipboard(ctx),
+                concat!(
+                    "# Warp Bookmarked Blocks\n\n",
+                    "## Bookmark 1\n\n",
+                    "```shell\nfirst command\n```\n\n",
+                    "```text\nfirst output\n```\n\n",
+                    "## Bookmark 2\n\n",
+                    "```shell\nthird command\n```\n\n",
+                    "```text\nthird output\n```"
+                )
+            );
+        });
+    })
+}
+
 fn run_navigation_test(input_mode: InputMode) {
     App::test((), |mut app| async move {
         initialize_app_for_terminal_view(&mut app);

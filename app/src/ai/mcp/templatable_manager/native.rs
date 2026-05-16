@@ -349,10 +349,13 @@ impl TemplatableMCPServerManager {
     fn delete_orphaned_installations(&mut self, ctx: &mut ModelContext<Self>) {
         let orphaned_installations: Vec<Uuid> = self.locally_installed_servers
             .iter()
-            .filter(|(_, installation)| {
+            .filter(|(installation_uuid, installation)| {
                 // Gallery-sourced installations don't have a corresponding cloud template
                 // and should never be treated as orphans.
+                // Builtin (bundled) installations are likewise synthetic and have no
+                // matching cloud template by design.
                 installation.gallery_uuid().is_none()
+                    && !crate::ai::mcp::builtin::is_builtin_installation_uuid(**installation_uuid)
                     && !self.cloud_templatable_mcp_servers.contains_key(&installation.template_uuid())
             })
             .map(|(installation_uuid, installation)| {

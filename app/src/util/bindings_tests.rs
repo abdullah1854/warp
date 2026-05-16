@@ -6,7 +6,10 @@ use warpui::{
 
 use crate::{
     terminal,
-    util::bindings::{keybinding_name_to_display_string, trigger_to_keystroke},
+    util::bindings::{
+        custom_tag_to_keystroke, keybinding_name_to_display_string, trigger_to_keystroke,
+        CustomAction,
+    },
     workspace::WorkspaceAction,
 };
 
@@ -96,4 +99,12 @@ fn test_terminal_page_scroll_bindings_are_editable() {
             assert_eq!(page_down, Keystroke::parse("pagedown").ok());
         });
     });
+}
+
+#[test]
+fn start_agent_swarm_custom_binding_is_valid() {
+    let keystroke = custom_tag_to_keystroke(CustomAction::StartAgentSwarm.into())
+        .expect("start agent swarm binding should parse");
+
+    assert_eq!("ctrl-shift-S", keystroke.normalized());
 }

@@ -1,12 +1,14 @@
 # Frequently Asked Questions
 
-This FAQ covers the questions we hear most often about contributing to the Warp client, working with agents in this repository, and how this repo fits into Warp the product. For the full contribution flow, see [CONTRIBUTING.md](CONTRIBUTING.md). For engineering details — build setup, code style, testing — see [WARP.md](WARP.md).
+This FAQ covers the questions we hear most often about contributing to the Warp client, working with agents in this repository, and how this repo fits into Warp the product. For the full contribution flow, see [CONTRIBUTING.md](CONTRIBUTING.md). For engineering details — build setup, code style, testing — see [WARP.md](WARP.md) and [`docs/`](docs/).
 
 ## Contributing
 
 ### How do I contribute?
 
 Start with a GitHub issue. Bug reports can go straight to a code PR once they are triaged as actionable; feature requests go through a short spec PR before any code is written. The full flow — readiness labels, spec PRs, code PRs, review — is documented in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+For a practical starting path, see the [First Contribution Guide](docs/first-contribution.md).
 
 ### How do I file a good bug report or feature request?
 
@@ -24,17 +26,18 @@ Anyone can pick up a labeled issue. Mention **@oss-maintainers** on an issue if 
 
 ### Why do features need a spec PR before code?
 
-Specs make scope, behavior, and architecture reviewable on their own, before someone writes code that may need to be thrown away. Each spec PR adds a `product.md` (desired behavior) and a `tech.md` (implementation plan) under `specs/GH<issue-number>/`. See [Opening a Spec PR](CONTRIBUTING.md#opening-a-spec-pr) for what each document should contain.
+Specs make scope, behavior, and architecture reviewable on their own, before someone writes code that may need to be thrown away. Each spec PR adds a `PRODUCT.md` (desired behavior) and a `TECH.md` (implementation plan) under `specs/GH<issue-number>/`. See [Opening a Spec PR](CONTRIBUTING.md#opening-a-spec-pr) for what each document should contain.
 
 ### How do I build and run Warp from source?
 
 ```bash
 ./script/bootstrap   # platform-specific setup
-cargo run            # build and run Warp
+./script/run         # build and run Warp
+./script/check-fast  # quick local validation while iterating
 ./script/presubmit   # fmt, clippy, and tests
 ```
 
-macOS, Linux, and Windows are all supported. Platform-specific setup is handled by `./script/bootstrap`. See [WARP.md](WARP.md) for the full engineering guide.
+macOS, Linux, and Windows are all supported. Platform-specific setup is handled by `./script/bootstrap`. See [WARP.md](WARP.md) and the [Developer Cheatsheet](docs/dev-cheatsheet.md) for the full engineering guide.
 
 ### Will my PR be reviewed by a human or by an agent?
 

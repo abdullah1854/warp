@@ -370,6 +370,17 @@ pub static ORCHESTRATE: LazyLock<StaticCommand> = LazyLock::new(|| StaticCommand
     argument: Some(Argument::optional().with_hint_text("<describe your task>")),
 });
 
+pub const SWARM_NAME: &str = "/swarm";
+
+pub static SWARM: LazyLock<StaticCommand> = LazyLock::new(|| StaticCommand {
+    name: SWARM_NAME,
+    description: "Start an agent swarm with planner, builder, tester, and reviewer panes",
+    icon_path: "bundled/svg/oz.svg",
+    availability: Availability::LOCAL | Availability::AI_ENABLED,
+    auto_enter_ai_mode: false,
+    argument: Some(Argument::required().with_hint_text("<describe the swarm task>")),
+});
+
 /// If `query` starts with the given command `name` followed by a space,
 /// returns the remainder of the query. Otherwise returns `None`.
 pub fn strip_command_prefix(query: &str, name: &str) -> Option<String> {
@@ -722,6 +733,10 @@ fn all_commands() -> Vec<StaticCommand> {
         commands.push(OPEN_REPO);
     }
 
+    if FeatureFlag::AgentMode.is_enabled() {
+        commands.push(SWARM.clone());
+    }
+
     if FeatureFlag::Orchestration.is_enabled() {
         commands.push(ORCHESTRATE.clone());
     }
@@ -823,6 +838,42 @@ mod tests {
     fn strip_command_prefix_matches_orchestrate() {
         let result = strip_command_prefix("/orchestrate deploy services", "/orchestrate");
         assert_eq!(result, Some("deploy services".to_string()));
+    }
+
+    #[test]
+    fn swarm_command_requires_task_argument() {
+        let _agent_mode = FeatureFlag::AgentMode.override_enabled(true);
+        let registry = Registry::new();
+        let command = registry
+            .get_command_with_name(SWARM.name)
+            .expect("expected /swarm to be registered");
+
+        assert_eq!(command.name, "/swarm");
+        assert_eq!(
+            command.description,
+            "Start an agent swarm with planner, builder, tester, and reviewer panes"
+        );
+        assert_eq!(
+            command.availability,
+            Availability::LOCAL | Availability::AI_ENABLED
+        );
+        assert!(!command.auto_enter_ai_mode);
+
+        let argument = command
+            .argument
+            .as_ref()
+            .expect("expected /swarm to require a task");
+        assert!(!argument.is_optional);
+        assert!(!argument.should_execute_on_selection);
+        assert_eq!(argument.hint_text, Some("<describe the swarm task>"));
+    }
+
+    #[test]
+    fn swarm_command_is_hidden_without_agent_mode() {
+        let _agent_mode = FeatureFlag::AgentMode.override_enabled(false);
+        let registry = Registry::new();
+
+        assert!(registry.get_command_with_name(SWARM.name).is_none());
     }
 
     #[test]

@@ -24,6 +24,13 @@
   <a href="https://www.warp.dev/blog/how-warp-works">How Warp Works</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/warpdotdev/warp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/warpdotdev/warp/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="LICENSE-AGPL"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue" /></a>
+  <a href="LICENSE-MIT"><img alt="WarpUI License: MIT" src="https://img.shields.io/badge/warpui-MIT-blue" /></a>
+  <a href="https://www.warp.dev/download"><img alt="Download Warp" src="https://img.shields.io/badge/download-Warp-6f42c1" /></a>
+</p>
+
 > [!NOTE]
 > OpenAI is the founding sponsor of the new, open-source Warp repository, and the new agentic management workflows are powered by GPT models.
 
@@ -64,11 +71,21 @@ Warp's client codebase is open source and lives in this repository. We welcome c
 > [!TIP]
 > **Chat with contributors and the Warp team** in the [`#oss-contributors`](https://warpcommunity.slack.com/archives/C0B0LM8N4DB) Slack channel — a good place for ad-hoc questions, design discussion, and pairing with maintainers. New here? [Join the Warp Slack community](https://go.warp.dev/join-preview) first, then jump into `#oss-contributors`.
 
+Start with the public contributor docs:
+
+- [First contribution guide](docs/first-contribution.md)
+- [Developer cheatsheet](docs/dev-cheatsheet.md)
+- [Architecture guide](docs/architecture.md)
+- [Code ownership map](docs/code-ownership.md)
+- [Testing guide](docs/testing.md)
+- [Server API guide](docs/server-api.md)
+- [Release process](docs/release-process.md)
+
 ### Issue to PR
 
 Before filing, [search existing issues](https://github.com/warpdotdev/warp/issues?q=is%3Aissue+is%3Aopen+sort%3Areactions-%2B1-desc) for your bug or feature request. If nothing exists, [file an issue](https://github.com/warpdotdev/warp/issues/new/choose) using our templates. Security vulnerabilities should be reported privately as described in [CONTRIBUTING.md](CONTRIBUTING.md#reporting-security-issues).
 
-Once filed, a Warp maintainer reviews the issue and may apply a readiness label: [`ready-to-spec`](https://github.com/warpdotdev/warp/issues?q=is%3Aissue+is%3Aopen+label%3Aready-to-spec) signals the design is open for contributors to spec out, and [`ready-to-implement`](https://github.com/warpdotdev/warp/issues?q=is%3Aissue+is%3Aopen+label%3Aready-to-implement) signals the design is settled and code PRs are welcome. Anyone can pick up a labeled issue — mention **@oss-maintainers** on an issue if you'd like it considered for a readiness label.
+Once filed, a Warp maintainer reviews the issue and may apply a readiness label: [`ready-to-spec`](https://github.com/warpdotdev/warp/issues?q=is%3Aissue+is%3Aopen+label%3Aready-to-spec) signals the design is open for contributors to spec out, and [`ready-to-implement`](https://github.com/warpdotdev/warp/issues?q=is%3Aissue+is%3Aopen+label%3Aready-to-implement) signals the design is settled and code PRs are welcome. Anyone can pick up a labeled issue — mention **@oss-maintainers** on an issue if you'd like it considered for a readiness label. See [First Contribution Guide](docs/first-contribution.md) for issue searches including `good first issue` and `help wanted`.
 
 ### Building the Repo Locally
 
@@ -77,10 +94,11 @@ To build and run Warp from source:
 ```bash
 ./script/bootstrap   # platform-specific setup
 ./script/run         # build and run Warp
+./script/check-fast  # quick local validation while iterating
 ./script/presubmit   # fmt, clippy, and tests
 ```
 
-See [WARP.md](WARP.md) for the full engineering guide, including coding style, testing, and platform-specific notes.
+See [WARP.md](WARP.md) and the [Developer Cheatsheet](docs/dev-cheatsheet.md) for the full engineering guide, including coding style, testing, and platform-specific notes.
 
 ## Joining the Team
 

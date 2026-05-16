@@ -15,12 +15,22 @@ How did you test this change? What automated tests did you add? If you didn't ad
 Manual testing is required for changes that can be manually tested, and almost all changes can be manually tested. If your change can be manually tested, please include screenshots or a screen recording that show it working end to end.
 
 You can run the app locally using `./script/run` - see WARP.md for more details on how to get set up.
+
+If you're not sure whether you should add a test, check our [Testing Guide](../docs/testing.md).
 -->
 
 - [ ] I have manually tested my changes locally with `./script/run`
 
 ### Screenshots / Videos
 <!-- Attach screenshots or a short video demonstrating the change, where appropriate. Remove this section if it is not relevant to your PR. -->
+
+## Server API dependencies
+<!-- You may remove this section if your PR does not have any server dependencies. -->
+- [ ] Is this change necessary to make the client compatible with a desired [server API breaking change](../docs/server-api.md)?
+- [ ] Does this change rely on a [new server API](../docs/server-api.md)?
+  - [ ] If so, is the use of this API restricted to client channels that rely on the staging server (e.g. WarpDev)?
+- [ ] Is this change enabling the use of a server API on client channels that rely on the production server (e.g. WarpStable)?
+  - [ ] If so, has the new server API been stable on production for at least one server release cycle? See the [Server API Guide](../docs/server-api.md) for more details.
 
 ## Agent Mode
 - [ ] Warp Agent Mode - This PR was created via Warp's AI Agent Mode

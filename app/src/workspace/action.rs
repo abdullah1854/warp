@@ -389,6 +389,17 @@ pub enum WorkspaceAction {
         /// The type of zero state prompt suggestion to start with (optional).
         zero_state_prompt_suggestion_type: Option<ZeroStatePromptSuggestionType>,
     },
+    /// Start a multi-agent swarm with the given task.
+    StartAgentSwarm {
+        /// The task description shared across all swarm agents.
+        task: String,
+    },
+    /// Pause the current multi-agent swarm.
+    PauseCurrentAgentSwarm,
+    /// Resume the current multi-agent swarm.
+    ResumeCurrentAgentSwarm,
+    /// End the current multi-agent swarm.
+    EndCurrentAgentSwarm,
     OpenCloudAgentSetupGuide,
     AttemptLoginGatedAIUpgrade,
     /// Dismisses the Wayland crash recovery banner and opens a link to our docs page with more
@@ -988,6 +999,8 @@ impl WorkspaceAction {
             FileRenamed { .. } => false, // File rename doesn't change workspace state
             #[cfg(feature = "local_fs")]
             FileDeleted { .. } => false, // File deletion doesn't change workspace state
+            StartAgentSwarm { .. } => true,
+            PauseCurrentAgentSwarm | ResumeCurrentAgentSwarm | EndCurrentAgentSwarm => false,
             OpenEnvironmentManagementPane => false,
             #[cfg(target_os = "linux")]
             DismissWaylandCrashRecoveryBannerAndOpenLink => false,

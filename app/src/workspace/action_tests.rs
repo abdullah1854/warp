@@ -79,3 +79,10 @@ fn pane_name_actions_save_workspace_state() {
     // `rename_pane` which mutates `pane_configuration`.
     assert!(WorkspaceAction::RenameActivePane.should_save_app_state_on_action());
 }
+
+#[test]
+fn agent_swarm_control_actions_do_not_save_workspace_state() {
+    assert!(!WorkspaceAction::PauseCurrentAgentSwarm.should_save_app_state_on_action());
+    assert!(!WorkspaceAction::ResumeCurrentAgentSwarm.should_save_app_state_on_action());
+    assert!(!WorkspaceAction::EndCurrentAgentSwarm.should_save_app_state_on_action());
+}

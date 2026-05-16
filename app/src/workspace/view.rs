@@ -32,8 +32,6 @@ pub(crate) use onboarding::OnboardingTutorial;
 
 use crate::ai::active_agent_views_model::ActiveAgentViewsModel;
 use crate::ai::agent::conversation::AIConversation;
-#[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
-use crate::ai::agent::CancellationReason;
 use crate::ai::agent_conversations_model::{
     AgentConversationNavigationSubject, AgentConversationsModel,
 };
@@ -71,7 +69,10 @@ use crate::ai::llms::LLMPreferences;
 use crate::ai::persisted_workspace::PersistedWorkspace;
 use crate::ai::AIRequestUsageModel;
 use crate::ai::{
-    agent::{api::ServerConversationToken, conversation::AIConversationId, EntrypointType},
+    agent::{
+        api::ServerConversationToken, conversation::AIConversationId, CancellationReason,
+        EntrypointType,
+    },
     blocklist::{
         inline_action::code_diff_view::CodeDiffView,
         suggested_agent_mode_workflow_modal::{
@@ -130,6 +131,9 @@ use crate::util::openable_file_type::FileTarget;
 #[cfg(feature = "local_fs")]
 use crate::util::openable_file_type::{resolve_file_target_with_editor_choice, EditorLayout};
 
+use crate::agent_swarm::{
+    default_swarm_agent_launch_specs, SwarmAgent, SwarmAgentStatus, SwarmCoordinator,
+};
 #[cfg(not(target_family = "wasm"))]
 use crate::terminal::cli_agent_sessions::plugin_manager::{plugin_manager_for, PluginModalKind};
 use crate::terminal::cli_agent_sessions::{CLIAgentSessionsModel, CLIAgentSessionsModelEvent};
@@ -3030,6 +3034,9 @@ impl Workspace {
             }
             _ => (),
         });
+        ctx.subscribe_to_model(&SwarmCoordinator::handle(ctx), |_, _, _, ctx| {
+            ctx.notify();
+        });
 
         ctx.subscribe_to_model(&OneTimeModalModel::handle(ctx), |me, model, event, ctx| {
             let OneTimeModalEvent::VisibilityChanged { is_open } = event;
@@ -3346,12 +3353,39 @@ impl Workspace {
             event,
             BlocklistAIHistoryEvent::UpdatedConversationStatus { .. }
         ) {
+            self.sync_agent_swarm_status_from_history_event(event, ctx);
             ctx.notify();
         }
 
         if self.agent_conversation_event_affects_vertical_tabs(event, ctx) {
             ctx.notify();
         }
+    }
+
+    fn sync_agent_swarm_status_from_history_event(
+        &self,
+        event: &BlocklistAIHistoryEvent,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let BlocklistAIHistoryEvent::UpdatedConversationStatus {
+            conversation_id,
+            terminal_view_id: _,
+            ..
+        } = event
+        else {
+            return;
+        };
+
+        let Some(status) = BlocklistAIHistoryModel::as_ref(ctx)
+            .conversation_status(conversation_id)
+            .map(SwarmAgentStatus::from_conversation_status)
+        else {
+            return;
+        };
+
+        SwarmCoordinator::handle(ctx).update(ctx, |coordinator, ctx| {
+            coordinator.update_agent_status_for_conversation(*conversation_id, status, ctx);
+        });
     }
 
     fn workspace_contains_terminal_view(
@@ -4360,6 +4394,181 @@ impl Workspace {
                 ctx,
             );
         });
+    }
+
+    /// Start a focused planner/builder/tester/reviewer swarm for the given task.
+    fn start_agent_swarm(&mut self, task: String, ctx: &mut ViewContext<Self>) {
+        let task = task.trim().to_string();
+        if task.is_empty() {
+            self.show_agent_swarm_error_toast("Agent Swarm needs a task", ctx);
+            return;
+        }
+
+        let specs = default_swarm_agent_launch_specs(&task);
+        let mut agents = Vec::with_capacity(specs.len());
+
+        for spec in specs {
+            let Some((terminal_view_id, conversation_id)) =
+                self.start_agent_swarm_pane(&spec.prompt, ctx)
+            else {
+                self.cancel_agent_swarm_conversations(&agents, ctx);
+                self.show_agent_swarm_error_toast(
+                    format!("Agent Swarm could not start {}", spec.name),
+                    ctx,
+                );
+                return;
+            };
+            agents.push(SwarmAgent::new(
+                terminal_view_id,
+                conversation_id,
+                spec.name,
+                spec.role,
+                SwarmAgentStatus::Thinking,
+            ));
+        }
+
+        let roster_label = agents.iter().map(|agent| agent.name.as_str()).join(" + ");
+        SwarmCoordinator::handle(ctx).update(ctx, |coordinator, ctx| {
+            coordinator.start_swarm(task, agents, ctx);
+        });
+        self.show_agent_swarm_success_toast(format!("Agent Swarm started: {roster_label}"), ctx);
+    }
+
+    fn start_agent_swarm_pane(
+        &mut self,
+        prompt: &str,
+        ctx: &mut ViewContext<Self>,
+    ) -> Option<(EntityId, AIConversationId)> {
+        let prompt = prompt.to_string();
+        let mut agent_target = None;
+
+        self.active_tab_pane_group().update(ctx, |pane_group, ctx| {
+            pane_group.add_terminal_pane_in_agent_mode(None, None, ctx);
+            if let Some(terminal_view) = pane_group.focused_session_view(ctx) {
+                terminal_view.update(ctx, |terminal_view, terminal_view_ctx| {
+                    let terminal_view_id = terminal_view.id();
+                    terminal_view
+                        .ai_controller()
+                        .update(terminal_view_ctx, |controller, ctx| {
+                            controller.send_user_query_in_new_conversation(
+                                prompt.clone(),
+                                None,
+                                EntrypointType::UserInitiated,
+                                None,
+                                ctx,
+                            );
+                        });
+                    agent_target = terminal_view
+                        .active_conversation_id(terminal_view_ctx)
+                        .map(|conversation_id| (terminal_view_id, conversation_id));
+                });
+            }
+        });
+
+        agent_target
+    }
+
+    fn show_agent_swarm_success_toast(
+        &self,
+        message: impl Into<String>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let window_id = ctx.window_id();
+        ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
+            toast_stack.add_ephemeral_toast(
+                DismissibleToast::success(message.into()),
+                window_id,
+                ctx,
+            );
+        });
+    }
+
+    fn show_agent_swarm_error_toast(
+        &self,
+        message: impl Into<String>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let window_id = ctx.window_id();
+        ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
+            toast_stack.add_ephemeral_toast(
+                DismissibleToast::error(message.into()),
+                window_id,
+                ctx,
+            );
+        });
+    }
+
+    fn pause_current_agent_swarm(&mut self, ctx: &mut ViewContext<Self>) {
+        let did_pause = SwarmCoordinator::handle(ctx)
+            .update(ctx, |coordinator, ctx| coordinator.pause_current_swarm(ctx));
+        if did_pause {
+            self.show_agent_swarm_success_toast("Agent Swarm marked paused", ctx);
+        }
+    }
+
+    fn resume_current_agent_swarm(&mut self, ctx: &mut ViewContext<Self>) {
+        let did_resume = SwarmCoordinator::handle(ctx).update(ctx, |coordinator, ctx| {
+            coordinator.resume_current_swarm(ctx)
+        });
+        if did_resume {
+            self.show_agent_swarm_success_toast("Agent Swarm marked active", ctx);
+        }
+    }
+
+    fn end_current_agent_swarm(&mut self, ctx: &mut ViewContext<Self>) {
+        let swarm_agents = SwarmCoordinator::handle(ctx).read(ctx, |coordinator, _| {
+            coordinator
+                .current_swarm()
+                .map(|swarm| swarm.agents.clone())
+                .unwrap_or_default()
+        });
+        self.cancel_agent_swarm_conversations(&swarm_agents, ctx);
+        let did_end = SwarmCoordinator::handle(ctx)
+            .update(ctx, |coordinator, ctx| coordinator.end_current_swarm(ctx));
+        if did_end {
+            self.show_agent_swarm_success_toast("Agent Swarm stopped", ctx);
+        }
+    }
+
+    fn cancel_agent_swarm_conversations(
+        &mut self,
+        agents: &[SwarmAgent],
+        ctx: &mut ViewContext<Self>,
+    ) {
+        if agents.is_empty() {
+            return;
+        }
+
+        let agent_targets = agents
+            .iter()
+            .map(|agent| (agent.terminal_view_id, agent.conversation_id))
+            .collect::<Vec<_>>();
+
+        for tab in &self.tabs {
+            tab.pane_group.update(ctx, |pane_group, ctx| {
+                pane_group.for_all_terminal_panes(
+                    |terminal_view, terminal_view_ctx| {
+                        let Some((_, conversation_id)) = agent_targets
+                            .iter()
+                            .find(|(terminal_view_id, _)| *terminal_view_id == terminal_view.id())
+                        else {
+                            return;
+                        };
+                        terminal_view.ai_controller().update(
+                            terminal_view_ctx,
+                            |controller, ctx| {
+                                controller.cancel_conversation_progress(
+                                    *conversation_id,
+                                    CancellationReason::ManuallyCancelled,
+                                    ctx,
+                                );
+                            },
+                        );
+                    },
+                    ctx,
+                );
+            });
+        }
     }
 
     /// Add a new terminal tab and enter the agent view with a new conversation.
@@ -19257,6 +19466,152 @@ impl Workspace {
         }
     }
 
+    fn render_agent_swarm_conductor_bar(
+        &self,
+        app: &AppContext,
+        appearance: &Appearance,
+    ) -> Option<Box<dyn Element>> {
+        let swarm = SwarmCoordinator::as_ref(app).current_swarm()?.clone();
+        let theme = appearance.theme();
+        let task = truncate_from_end(&swarm.task_description, 96);
+        let status_label = swarm.lifecycle_status().label();
+        let progress_label = swarm.progress_label();
+        let agent_statuses = swarm.agent_status_summary();
+
+        let main_text_color = theme.main_text_color(theme.background()).into_solid();
+        let sub_text_color = theme.sub_text_color(theme.background()).into_solid();
+
+        let mut text_column = Flex::column()
+            .with_main_axis_size(MainAxisSize::Min)
+            .with_child(
+                Text::new_inline(
+                    format!("Agent Swarm: {task}"),
+                    appearance.ui_font_family(),
+                    12.,
+                )
+                .with_color(main_text_color)
+                .with_style(Properties {
+                    weight: Weight::Semibold,
+                    ..Default::default()
+                })
+                .finish(),
+            );
+        if !agent_statuses.is_empty() {
+            text_column.add_child(
+                Text::new_inline(agent_statuses, appearance.ui_font_family(), 11.)
+                    .with_color(sub_text_color)
+                    .finish(),
+            );
+        }
+
+        let status_pill = Container::new(
+            Text::new_inline(
+                format!("{status_label} · {progress_label}"),
+                appearance.ui_font_family(),
+                11.,
+            )
+            .with_color(sub_text_color)
+            .finish(),
+        )
+        .with_border(Border::all(1.).with_border_color(theme.surface_3().into()))
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+        .with_horizontal_padding(8.)
+        .with_vertical_padding(3.)
+        .finish();
+
+        let pause_resume_label = if swarm.is_paused {
+            "Mark active"
+        } else {
+            "Mark paused"
+        };
+        let pause_resume_action = if swarm.is_paused {
+            WorkspaceAction::ResumeCurrentAgentSwarm
+        } else {
+            WorkspaceAction::PauseCurrentAgentSwarm
+        };
+
+        let right_controls = Flex::row()
+            .with_main_axis_size(MainAxisSize::Min)
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_child(Container::new(status_pill).with_margin_right(6.).finish())
+            .with_child(self.render_agent_swarm_button(
+                pause_resume_label,
+                pause_resume_action,
+                &self.mouse_states.agent_swarm_pause_resume_button,
+                false,
+                appearance,
+            ))
+            .with_child(
+                ConstrainedBox::new(Empty::new().finish())
+                    .with_width(4.)
+                    .finish(),
+            )
+            .with_child(self.render_agent_swarm_button(
+                "End",
+                WorkspaceAction::EndCurrentAgentSwarm,
+                &self.mouse_states.agent_swarm_end_button,
+                true,
+                appearance,
+            ));
+
+        let content = Flex::row()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_child(Shrinkable::new(1., text_column.finish()).finish())
+            .with_child(right_controls.finish())
+            .finish();
+
+        Some(
+            Container::new(content)
+                .with_background(internal_colors::fg_overlay_2(theme))
+                .with_border(Border::bottom(1.).with_border_color(theme.surface_3().into()))
+                .with_horizontal_padding(10.)
+                .with_vertical_padding(6.)
+                .finish(),
+        )
+    }
+
+    fn render_agent_swarm_button(
+        &self,
+        label: &str,
+        action: WorkspaceAction,
+        mouse_state: &MouseStateHandle,
+        is_danger: bool,
+        appearance: &Appearance,
+    ) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let ui_font_family = appearance.ui_font_family();
+        let text_color = if is_danger {
+            Fill::error().into()
+        } else {
+            theme.foreground().into()
+        };
+        let label = label.to_string();
+
+        Hoverable::new(mouse_state.clone(), move |state| {
+            let mut container = Container::new(
+                Text::new_inline(label.clone(), ui_font_family, 11.)
+                    .with_color(text_color)
+                    .with_style(Properties {
+                        weight: Weight::Semibold,
+                        ..Default::default()
+                    })
+                    .finish(),
+            )
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+            .with_horizontal_padding(8.)
+            .with_vertical_padding(3.);
+            if state.is_hovered() {
+                container = container.with_background_color(coloru_with_opacity(text_color, 20));
+            }
+            container.finish()
+        })
+        .with_cursor(Cursor::PointingHand)
+        .on_click(move |ctx, _, _| {
+            ctx.dispatch_typed_action(action.clone());
+        })
+        .finish()
+    }
+
     fn render_banner_and_active_tab(
         &self,
         app: &AppContext,
@@ -19270,6 +19625,13 @@ impl Workspace {
             ChildView::new(&self.agent_management_view).finish()
         } else {
             ChildView::new(&active_tab_data.pane_group).finish()
+        };
+        let active_content = match self.render_agent_swarm_conductor_bar(app, appearance) {
+            Some(conductor_bar) => Flex::column()
+                .with_child(conductor_bar)
+                .with_child(Shrinkable::new(1., active_content).finish())
+                .finish(),
+            None => active_content,
         };
 
         let terminal_content = match self.maybe_render_workspace_banner(app, appearance) {
@@ -21720,6 +22082,18 @@ impl TypedActionView for Workspace {
                 );
 
                 self.add_terminal_pane_in_ai_mode(*zero_state_prompt_suggestion_type, ctx);
+            }
+            StartAgentSwarm { task } => {
+                self.start_agent_swarm(task.clone(), ctx);
+            }
+            PauseCurrentAgentSwarm => {
+                self.pause_current_agent_swarm(ctx);
+            }
+            ResumeCurrentAgentSwarm => {
+                self.resume_current_agent_swarm(ctx);
+            }
+            EndCurrentAgentSwarm => {
+                self.end_current_agent_swarm(ctx);
             }
             OpenCloudAgentSetupGuide => {
                 if AISettings::as_ref(ctx).is_any_ai_enabled(ctx)

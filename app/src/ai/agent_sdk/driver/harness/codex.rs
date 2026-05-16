@@ -413,7 +413,9 @@ async fn upload_transcript(
     };
     let Some(transcript_path) = transcript_path else {
         if is_final {
-            log::warn!("No codex rollout file found at final save for session {session_id}; transcript was never uploaded");
+            log::warn!(
+                "No codex rollout file found at final save for session {session_id}; transcript was never uploaded"
+            );
         } else {
             log::debug!("No codex rollout file yet for session {session_id}");
         }
@@ -451,6 +453,10 @@ const CODEX_TRUST_LEVEL_TRUSTED: &str = "trusted";
 /// (codex `core/src/config/mod.rs`).
 const CODEX_OPENAI_BASE_URL_KEY: &str = "openai_base_url";
 const CODEX_CHECK_FOR_UPDATE_ON_STARTUP_KEY: &str = "check_for_update_on_startup";
+/// Codex-specific base URL override for OpenAI-compatible proxies.
+const CODEX_OPENAI_BASE_URL_ENV: &str = "CODEX_OPENAI_BASE_URL";
+/// Standard OpenAI-compatible base URL override used by local proxies.
+const OPENAI_BASE_URL_ENV: &str = "OPENAI_BASE_URL";
 const CODEX_MODEL_KEY: &str = "model";
 /// Target model for the `[notice.model_migrations]` table that suppresses Codex's
 /// "choose a newer model" upgrade prompt at session launch. We stamp this for any
@@ -481,10 +487,11 @@ fn prepare_codex_environment_config(
         None => log::info!("No OPENAI_API_KEY available; skipping Codex auth.json seed"),
     }
 
-    // Resolve the base URL directly from the typed OpenAI secret. This avoids
-    // leaking base_url into the child process environment and ensures we only
-    // apply it when the typed secret is the active API key source.
-    let openai_base_url = resolve_openai_base_url_from_secret(resolved_secrets, resolved_env_vars);
+    // Prefer the base URL attached to the active typed OpenAI secret. If the
+    // worker environment owns the API key, fall back to explicit process env
+    // overrides without forcing Codex away from its default endpoint.
+    let openai_base_url = resolve_openai_base_url_from_secret(resolved_secrets, resolved_env_vars)
+        .or_else(resolve_codex_openai_base_url);
 
     prepare_codex_config_toml(
         &codex_dir.join(CODEX_CONFIG_TOML_FILE_NAME),
@@ -626,13 +633,36 @@ fn resolve_openai_base_url_from_secret(
     })
 }
 
+/// Returns the base URL Codex should use for OpenAI-compatible requests.
+///
+/// `CODEX_OPENAI_BASE_URL` is intentionally more specific and wins over the generic
+/// `OPENAI_BASE_URL`, so users can point only Codex at a proxy without changing other
+/// OpenAI clients launched from the same shell.
+fn resolve_codex_openai_base_url() -> Option<String> {
+    resolve_codex_openai_base_url_from_env(|key| std::env::var(key).ok())
+}
+
+fn resolve_codex_openai_base_url_from_env(
+    mut get_var: impl FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    for key in [CODEX_OPENAI_BASE_URL_ENV, OPENAI_BASE_URL_ENV] {
+        if let Some(value) = get_var(key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
+}
+
 /// Edit `~/.codex/config.toml` via `toml_edit` to seed the harness defaults
 /// while preserving anything that might already exist there. We handle:
 /// - project trust: for a working dir and all of its git repo subdirectories,
 ///   set the projects to `trusted`.
 /// - base URL: when `openai_base_url` is provided (from the secret's `base_url`
-///   field), write it to config.toml. When absent, skip the key entirely so
-///   Codex uses the provider's default global endpoint.
+///   field or an explicit env override), write it to config.toml. When absent,
+///   remove the managed key so Codex uses the provider's default global endpoint.
 /// - update checks: disable Codex's startup update prompt for unattended runs.
 /// - model override: when a non-default `third_party_harness_model_id` is
 ///   supplied, write the top-level `model` key so Codex pins the chosen model
@@ -661,9 +691,9 @@ fn prepare_codex_config_toml(
         )
     })?;
 
-    // Only write openai_base_url when the secret specifies one.
-    if let Some(url) = openai_base_url {
-        set_codex_openai_base_url(&mut doc, url);
+    match openai_base_url {
+        Some(url) => set_codex_openai_base_url(&mut doc, url),
+        None => clear_codex_openai_base_url(&mut doc),
     }
     set_codex_check_for_update_on_startup(&mut doc, false);
     set_codex_model(&mut doc, third_party_harness_model_id);
@@ -703,6 +733,10 @@ fn prepare_codex_config_toml(
 /// Set the top-level `openai_base_url` key, overwriting any existing value.
 fn set_codex_openai_base_url(doc: &mut toml_edit::DocumentMut, base_url: &str) {
     doc[CODEX_OPENAI_BASE_URL_KEY] = toml_edit::value(base_url);
+}
+
+fn clear_codex_openai_base_url(doc: &mut toml_edit::DocumentMut) {
+    doc.remove(CODEX_OPENAI_BASE_URL_KEY);
 }
 
 fn set_codex_check_for_update_on_startup(doc: &mut toml_edit::DocumentMut, enabled: bool) {

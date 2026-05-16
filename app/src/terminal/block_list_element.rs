@@ -10,6 +10,10 @@ use crate::settings::{
 };
 use crate::terminal::alt_screen::{should_intercept_mouse, should_intercept_scroll};
 use crate::terminal::block_list_viewport::AutoscrollBehavior;
+use crate::terminal::cli_agent_sessions::{
+    codex_output::{classify_codex_output_line, CodexOutputLineRole},
+    CLIAgentSessionsModel,
+};
 use crate::terminal::input::inline_menu::InlineMenuPositioner;
 use crate::terminal::model::block::{Block, BlockSection};
 use crate::terminal::model::blocks::{
@@ -22,7 +26,7 @@ use crate::terminal::view::TerminalAction;
 use crate::terminal::{grid_renderer, SizeInfo};
 use crate::themes::theme::{Fill, WarpTheme};
 use crate::ui_components::{self, icons as UIIcon};
-use crate::util::color::Opacity;
+use crate::util::color::{coloru_with_opacity, Opacity};
 use enum_iterator::Sequence;
 use itertools::Itertools;
 use parking_lot::FairMutex;
@@ -30,6 +34,7 @@ use vec1::Vec1;
 use warp_core::semantic_selection::SemanticSelection;
 use warp_core::ui::builder::UiBuilder;
 use warp_core::ui::theme::AnsiColorIdentifier;
+use warp_terminal::model::grid::Dimensions;
 use warp_util::user_input::UserInput;
 use warpui::platform::Cursor;
 use warpui::text::SelectionType;
@@ -71,12 +76,15 @@ use super::grid_renderer::CellGlyphCache;
 use super::meta_shortcuts::handle_keystroke_despite_composing;
 use super::model::block::BlockId;
 use super::model::blocks::{RichContentItem, SelectionRange};
-use super::model::grid::grid_handler::{Link, TermMode};
+use super::model::grid::{
+    grid_handler::{Link, TermMode},
+    RespectDisplayedOutput,
+};
 use super::model::image_map::StoredImageMetadata;
 use super::model::mouse::{MouseAction, MouseButton, MouseState};
 use super::model::session::SessionId;
 use super::model::terminal_model::{SelectedBlocks, WithinBlock, WithinModel};
-use super::model::SecretHandle;
+use super::model::{RespectObfuscatedSecrets, SecretHandle};
 use super::shared_session::presence_manager::{
     text_selection_color, PresenceManager, MUTED_PARTICIPANT_COLOR,
 };
@@ -86,6 +94,7 @@ use super::view::{
     SharedSessionBanners, TerminalEditor, TerminalViewRenderContext, BLOCK_BANNER_HEIGHT,
 };
 use super::warpify::render::{draw_flag_pole, render_subshell_flag};
+use super::CLIAgent;
 use super::TerminalModel;
 use super::{heights_approx_eq, HEIGHT_FUDGE_FACTOR_LINES};
 use crate::terminal::blockgrid_renderer::BlockGridParams;
@@ -2457,6 +2466,128 @@ impl BlockListElement {
         rect.with_background(block_grid_params.grid_render_params.warp_theme.outline());
     }
 
+    fn should_render_codex_output_roles(
+        block: &Block,
+        terminal_view_id: EntityId,
+        app: &AppContext,
+    ) -> bool {
+        let has_codex_session = CLIAgentSessionsModel::as_ref(app)
+            .session(terminal_view_id)
+            .is_some_and(|session| session.agent == CLIAgent::Codex);
+        if !has_codex_session {
+            return false;
+        }
+
+        CLIAgent::detect(block.command_to_string().as_str(), None, None, app)
+            == Some(CLIAgent::Codex)
+    }
+
+    fn draw_codex_output_role_markers(
+        block: &Block,
+        grid_origin: Vector2F,
+        viewport_origin: Vector2F,
+        block_grid_params: &BlockGridParams,
+        terminal_view_id: EntityId,
+        ctx: &mut PaintContext,
+        app: &AppContext,
+    ) {
+        if !Self::should_render_codex_output_roles(block, terminal_view_id, app) {
+            return;
+        }
+
+        let output_grid = block.output_grid();
+        if !output_grid.grid_handler().is_grid_settled() {
+            return;
+        }
+
+        let grid_len = output_grid.len_displayed();
+        let cell_size = block_grid_params.grid_render_params.cell_size;
+        if grid_len == 0 || cell_size.y() <= 0.0 || output_grid.grid_handler().columns() == 0 {
+            return;
+        }
+
+        let start_row = ((viewport_origin.y() - grid_origin.y()) / cell_size.y())
+            .max(0.0)
+            .floor() as usize;
+        let grid_end_y = grid_origin.y() + grid_len as f32 * cell_size.y();
+        let hidden_rows_below = ((grid_end_y
+            - (viewport_origin.y() + block_grid_params.bounds.height()))
+            / cell_size.y())
+        .max(0.0) as usize;
+        let end_row = grid_len.saturating_sub(hidden_rows_below);
+        if start_row >= end_row {
+            return;
+        }
+
+        let padding_x = block_grid_params
+            .grid_render_params
+            .size_info
+            .padding_x_px()
+            .as_f32();
+        let row_x = grid_origin.x() + padding_x;
+        let row_width = (block_grid_params.bounds.width() - padding_x).max(0.0);
+        if row_width <= 0.0 {
+            return;
+        }
+
+        let marker_x = (row_x - 8.0).max(grid_origin.x());
+        let marker_width = 3.0;
+        let theme = &block_grid_params.grid_render_params.warp_theme;
+        let columns = output_grid.grid_handler().columns();
+
+        for row in start_row..end_row {
+            let line = output_grid.grid_handler().bounds_to_string(
+                IndexPoint::new(row, 0),
+                IndexPoint::new(row, columns.saturating_sub(1)),
+                false, /* include_esc_sequences */
+                RespectObfuscatedSecrets::Yes,
+                false, /* force_secrets_obfuscated */
+                RespectDisplayedOutput::Yes,
+            );
+            let Some(role) = classify_codex_output_line(&line) else {
+                continue;
+            };
+
+            let (marker_color, background_color) = match role {
+                CodexOutputLineRole::User => {
+                    let color = theme.accent().into_solid();
+                    (
+                        coloru_with_opacity(color, 70),
+                        coloru_with_opacity(color, 10),
+                    )
+                }
+                CodexOutputLineRole::System => {
+                    let color = theme.foreground().into_solid();
+                    (
+                        coloru_with_opacity(color, 30),
+                        coloru_with_opacity(color, 5),
+                    )
+                }
+                CodexOutputLineRole::Response => {
+                    let color = ai_brand_color(theme);
+                    (
+                        coloru_with_opacity(color, 55),
+                        coloru_with_opacity(color, 7),
+                    )
+                }
+            };
+
+            let row_y = grid_origin.y().round() + row as f32 * cell_size.y();
+            ctx.scene
+                .draw_rect_without_hit_recording(RectF::new(
+                    vec2f(row_x, row_y),
+                    vec2f(row_width, cell_size.y()),
+                ))
+                .with_background(Fill::Solid(background_color));
+            ctx.scene
+                .draw_rect_without_hit_recording(RectF::new(
+                    vec2f(marker_x, row_y + 2.0),
+                    vec2f(marker_width, (cell_size.y() - 4.0).max(1.0)),
+                ))
+                .with_background(Fill::Solid(marker_color));
+        }
+    }
+
     // TODO(alokedesai): Clean this up even more by pulling out parameters into various structs.
     #[allow(clippy::too_many_arguments)]
     fn draw_block(
@@ -2677,6 +2808,15 @@ impl BlockListElement {
 
             let output_grid_properties =
                 Properties::default().weight(block_grid_params.grid_render_params.font_weight);
+            Self::draw_codex_output_role_markers(
+                block,
+                *grid_origin,
+                viewport_origin,
+                block_grid_params,
+                terminal_view_id,
+                ctx,
+                app,
+            );
             block.output_grid().draw(
                 *grid_origin,
                 viewport_origin,

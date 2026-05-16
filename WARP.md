@@ -28,6 +28,7 @@ Environment variables:
 - `cargo nextest run -p warp_completer --features v2` - Run completer tests with v2 features
 - `cargo test --doc` - Run doc tests
 - `cargo test` - Run standard tests for individual packages
+- `./script/check-fast` - Run quick local validation while iterating
 
 ### Linting and Formatting
 - `./script/presubmit` - Run all presubmit checks (fmt, clippy, tests)
@@ -126,6 +127,7 @@ This is a Rust-based terminal emulator with a custom UI framework called **WarpU
   #[path = "filename_tests.rs"]  // or "mod_test.rs"
   mod tests;
   ```
+- Public testing guidance lives in `docs/testing.md`.
 
 **Pull Request Workflow**:
 - **ALWAYS** run cargo fmt and cargo clippy (the versions specified in ./script/presubmit) before opening a PR or pushing updates to an existing PR branch

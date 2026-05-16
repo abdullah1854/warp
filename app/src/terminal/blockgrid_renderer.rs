@@ -81,6 +81,9 @@ impl BlockGrid {
         let end_row = self.len_displayed().saturating_sub(hidden_rows_below);
 
         let grid = self.grid_handler();
+        if !grid.is_grid_settled() {
+            return;
+        }
 
         let obfuscate_secrets = block_grid_params
             .grid_render_params

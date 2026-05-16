@@ -166,6 +166,39 @@ fn resolve_openai_api_key_uses_resolved_map_when_env_empty() {
     assert_eq!(result.as_deref(), Some("sk-from-secret"));
 }
 
+#[test]
+fn resolve_codex_openai_base_url_prefers_codex_specific_env() {
+    let result = resolve_codex_openai_base_url_from_env(|key| match key {
+        CODEX_OPENAI_BASE_URL_ENV => Some(" http://127.0.0.1:4141/v1 ".to_string()),
+        OPENAI_BASE_URL_ENV => Some("http://localhost:4000/v1".to_string()),
+        _ => None,
+    });
+
+    assert_eq!(result.as_deref(), Some("http://127.0.0.1:4141/v1"));
+}
+
+#[test]
+fn resolve_codex_openai_base_url_falls_back_to_openai_base_url_env() {
+    let result = resolve_codex_openai_base_url_from_env(|key| match key {
+        CODEX_OPENAI_BASE_URL_ENV => None,
+        OPENAI_BASE_URL_ENV => Some(" http://localhost:4000/v1 ".to_string()),
+        _ => None,
+    });
+
+    assert_eq!(result.as_deref(), Some("http://localhost:4000/v1"));
+}
+
+#[test]
+fn resolve_codex_openai_base_url_returns_none_when_env_empty() {
+    let result = resolve_codex_openai_base_url_from_env(|key| match key {
+        CODEX_OPENAI_BASE_URL_ENV => Some("   ".to_string()),
+        OPENAI_BASE_URL_ENV => None,
+        _ => None,
+    });
+
+    assert_eq!(result, None);
+}
+
 fn read_codex_config(path: &std::path::Path) -> toml::Table {
     let content = fs::read_to_string(path).unwrap();
     toml::from_str(&content).unwrap()
@@ -318,6 +351,48 @@ fn prepare_codex_config_toml_overwrites_stale_openai_base_url() {
     assert_eq!(
         cfg["openai_base_url"].as_str(),
         Some("https://custom.api.openai.com/v1")
+    );
+}
+
+#[test]
+fn prepare_codex_config_toml_clears_openai_base_url_when_absent() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    let working_dir = tmp.path().join("workspace");
+    fs::create_dir_all(&working_dir).unwrap();
+    fs::write(
+        &config_path,
+        "openai_base_url = \"http://127.0.0.1:4141/v1\"\ncustom_key = true\n",
+    )
+    .unwrap();
+
+    prepare_codex_config_toml(&config_path, &working_dir, &HashMap::new(), None, None).unwrap();
+
+    let cfg = read_codex_config(&config_path);
+    assert!(!cfg.contains_key("openai_base_url"));
+    assert_eq!(cfg["custom_key"].as_bool(), Some(true));
+}
+
+#[test]
+fn prepare_codex_config_toml_uses_custom_openai_base_url() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    let working_dir = tmp.path().join("workspace");
+    fs::create_dir_all(&working_dir).unwrap();
+
+    prepare_codex_config_toml(
+        &config_path,
+        &working_dir,
+        &HashMap::new(),
+        None,
+        Some("http://127.0.0.1:4141/v1"),
+    )
+    .unwrap();
+
+    let cfg = read_codex_config(&config_path);
+    assert_eq!(
+        cfg["openai_base_url"].as_str(),
+        Some("http://127.0.0.1:4141/v1")
     );
 }
 

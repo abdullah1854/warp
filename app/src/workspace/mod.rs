@@ -1185,6 +1185,43 @@ pub fn init(app: &mut AppContext) {
         // We use the same custom action as AM so that we don't have
         // two mac menu items for AM vs Warp AI since they are mutually exclusive.
         .with_custom_action(CustomAction::NewAgentModePane),
+        EditableBinding::new(
+            "workspace:start_agent_swarm",
+            BindingDescription::new("Start Agent Swarm"),
+            WorkspaceAction::StartAgentSwarm {
+                task: String::from(
+                    "Inspect the current project, pick the highest-impact safe improvement, implement it, and review the result",
+                ),
+            },
+        )
+        .with_enabled(|| FeatureFlag::AgentMode.is_enabled())
+        .with_context_predicate(id!("Workspace") & id!(flags::IS_ANY_AI_ENABLED))
+        .with_group(bindings::BindingGroup::WarpAi.as_str())
+        .with_custom_action(CustomAction::StartAgentSwarm),
+        EditableBinding::new(
+            "workspace:pause_agent_swarm",
+            BindingDescription::new("Pause Agent Swarm"),
+            WorkspaceAction::PauseCurrentAgentSwarm,
+        )
+        .with_enabled(|| FeatureFlag::AgentMode.is_enabled())
+        .with_context_predicate(id!("Workspace") & id!(flags::IS_ANY_AI_ENABLED))
+        .with_group(bindings::BindingGroup::WarpAi.as_str()),
+        EditableBinding::new(
+            "workspace:resume_agent_swarm",
+            BindingDescription::new("Resume Agent Swarm"),
+            WorkspaceAction::ResumeCurrentAgentSwarm,
+        )
+        .with_enabled(|| FeatureFlag::AgentMode.is_enabled())
+        .with_context_predicate(id!("Workspace") & id!(flags::IS_ANY_AI_ENABLED))
+        .with_group(bindings::BindingGroup::WarpAi.as_str()),
+        EditableBinding::new(
+            "workspace:end_agent_swarm",
+            BindingDescription::new("End Agent Swarm"),
+            WorkspaceAction::EndCurrentAgentSwarm,
+        )
+        .with_enabled(|| FeatureFlag::AgentMode.is_enabled())
+        .with_context_predicate(id!("Workspace") & id!(flags::IS_ANY_AI_ENABLED))
+        .with_group(bindings::BindingGroup::WarpAi.as_str()),
     ]);
 
     app.register_editable_bindings([

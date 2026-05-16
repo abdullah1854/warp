@@ -140,7 +140,7 @@ pub type GlyphId = u32;
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct FamilyId(pub usize);
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub struct FontId(pub usize);
 
 type FontFamilyName = &'static str;

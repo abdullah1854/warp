@@ -266,9 +266,19 @@ where
             FairMutexGuard::bump(terminal);
         }
 
-        // Queue a terminal redraw if we processed some number
-        // of non-(synchronized output) bytes.
-        if bytes_processed > state.parser.sync_output_buffer_len().unwrap_or(0) {
+        // Queue a terminal redraw if we processed some number of
+        // non-(synchronized output) bytes.
+        //
+        // When a synchronized-output frame flushed inline during this
+        // `parse_bytes` call, `unset_mode(SyncOutput)` already enqueued a
+        // wakeup via the terminal model. Firing a second one here races
+        // `on_finish_byte_processing` and the painter can land before the
+        // grid has settled, producing a corrupted first frame for any TUI
+        // app that wraps its initial draw in `\e[?2026h…\e[?2026l` (Claude
+        // Code, Ink, Bubbletea). See specs/tui-first-frame-corruption/TECH.md.
+        if !state.parser.sync_output_just_flushed()
+            && bytes_processed > state.parser.sync_output_buffer_len().unwrap_or(0)
+        {
             self.event_listener.send_wakeup_event();
         }
 

@@ -134,6 +134,7 @@ pub enum CustomAction {
     OpenRepository,
     NewTerminalTab,
     NewAgentTab,
+    StartAgentSwarm,
     GoToLine,
     ToggleGlobalSearch,
     ToggleConversationListView,
@@ -401,6 +402,7 @@ pub fn custom_tag_to_keystroke(custom: CustomTag) -> Option<Keystroke> {
         CustomAction::CloseCurrentSession => Keystroke::parse(cmd_or_ctrl_shift("w")).ok(),
         CustomAction::ViewChangelog => Keystroke::parse(cmd_or_ctrl_shift("alt-o")).ok(),
         CustomAction::NewAgentModePane => Keystroke::parse("ctrl-space").ok(),
+        CustomAction::StartAgentSwarm => Keystroke::parse("ctrl-shift-S").ok(),
         CustomAction::AttachSelectionAsAgentModeContext => {
             Keystroke::parse("ctrl-shift-space").ok()
         }

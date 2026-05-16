@@ -120,6 +120,15 @@ impl Cache {
         Ok(family_id)
     }
 
+    pub(crate) fn request_fallback_font_for_char(
+        &self,
+        ch: char,
+        source: RequestedFallbackFontSource,
+    ) {
+        self.font_fallback_cache
+            .request_fallback_font_for_char(ch, source);
+    }
+
     pub(crate) fn set_fallback_font_fn(
         &mut self,
         fallback_font_fn: Box<dyn Fn(char) -> Option<ExternalFontFamily> + Send + Sync>,

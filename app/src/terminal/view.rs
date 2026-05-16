@@ -16187,6 +16187,16 @@ impl TerminalView {
                         ctx,
                     ))
                     .into_item()]);
+                items.append(&mut vec![MenuItemFields::new(
+                    "Copy bookmarked blocks as Markdown",
+                )
+                .with_on_select_action(TerminalAction::CopyBookmarkedBlocksAsMarkdown)
+                .with_key_shortcut_label(keybinding_name_to_display_string(
+                    "terminal:copy_bookmarked_blocks_as_markdown",
+                    ctx,
+                ))
+                .with_disabled(self.bookmarked_blocks.is_empty())
+                .into_item()]);
 
                 items.append(&mut vec![
                     MenuItem::Separator,
@@ -20164,6 +20174,66 @@ impl TerminalView {
         ctx.clipboard()
             .write(ClipboardContent::plain_text(selected_block_contents));
         self.close_context_menu(ctx, true);
+    }
+
+    fn copy_bookmarked_blocks_as_markdown(&mut self, ctx: &mut ViewContext<Self>) {
+        let Some(markdown) = self.bookmarked_blocks_as_markdown() else {
+            return;
+        };
+
+        ctx.clipboard()
+            .write(ClipboardContent::plain_text(markdown));
+        self.close_context_menu(ctx, true);
+    }
+
+    fn bookmarked_blocks_as_markdown(&self) -> Option<String> {
+        let mut bookmarked_block_indices =
+            self.bookmarked_blocks.keys().copied().collect::<Vec<_>>();
+        bookmarked_block_indices.sort();
+
+        let model = self.model.lock();
+        let mut sections = Vec::new();
+        for block_index in bookmarked_block_indices {
+            let Some(block) = model.block_list().block_at(block_index) else {
+                continue;
+            };
+
+            let command = block.command_to_string();
+            let output = block.output_to_string();
+            if command.trim().is_empty() && output.trim().is_empty() {
+                continue;
+            }
+
+            sections.push(Self::bookmarked_block_as_markdown(
+                sections.len() + 1,
+                command.trim(),
+                output.trim(),
+            ));
+        }
+
+        (!sections.is_empty())
+            .then(|| format!("# Warp Bookmarked Blocks\n\n{}", sections.join("\n\n")))
+    }
+
+    fn bookmarked_block_as_markdown(bookmark_number: usize, command: &str, output: &str) -> String {
+        format!(
+            "## Bookmark {bookmark_number}\n\n{}\n\n{}",
+            Self::markdown_code_block("shell", command),
+            Self::markdown_code_block("text", output)
+        )
+    }
+
+    fn markdown_code_block(language: &str, contents: &str) -> String {
+        let fence = Self::markdown_fence_for(contents);
+        format!("{fence}{language}\n{contents}\n{fence}")
+    }
+
+    fn markdown_fence_for(contents: &str) -> String {
+        let mut fence = "```".to_string();
+        while contents.contains(&fence) {
+            fence.push('`');
+        }
+        fence
     }
 
     fn context_menu_copy_selected_text(&mut self, ctx: &mut ViewContext<Self>) {
@@ -24976,6 +25046,10 @@ impl TypedActionView for TerminalView {
                 "Scrolled to top of selected block".to_string(),
                 WarpA11yRole::TextRole,
             )),
+            CopyBookmarkedBlocksAsMarkdown => Custom(AccessibilityContent::new_without_help(
+                "Copied bookmarked blocks as Markdown".to_string(),
+                WarpA11yRole::TextRole,
+            )),
             ScrollToBottomOfOverhangingBlock(_) => Custom(AccessibilityContent::new_without_help(
                 "Scrolled to bottom of bottommost visible block".to_string(),
                 WarpA11yRole::TextRole,
@@ -25448,6 +25522,7 @@ impl TypedActionView for TerminalView {
                 InputMode::PinnedToTop => self.bookmark_up(ctx),
             },
             BookmarkSelectedBlock => self.bookmark_selected_block(ctx),
+            CopyBookmarkedBlocksAsMarkdown => self.copy_bookmarked_blocks_as_markdown(ctx),
             UserInputSequence(bytes) => self.user_input_sequence(bytes, ctx),
             ControlSequence(bytes) => self.control_sequence_on_terminal(bytes, ctx),
             KeyDown(chars) => self.keydown_on_terminal(chars, ctx),

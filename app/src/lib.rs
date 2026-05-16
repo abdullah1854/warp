@@ -1,6 +1,7 @@
 // Suppress warnings about rustdoc style.
 #![allow(clippy::doc_lazy_continuation)]
 
+mod agent_swarm;
 mod ai;
 mod alloc;
 mod antivirus;
@@ -1103,6 +1104,18 @@ pub(crate) fn initialize_app(
             warpui_extras::secure_storage::register_with_fallback(&data_domain, warp_core::paths::state_dir(), ctx)
         } else if #[cfg(target_os = "windows")] {
             warpui_extras::secure_storage::register_with_dir(&data_domain, warp_core::paths::state_dir(), ctx)
+        } else if #[cfg(target_os = "macos")] {
+            // For OSS builds the binary signature changes on every rebuild,
+            // which causes the macOS keychain to prompt the user for access
+            // on every launch (once per stored item). Bypass the keychain
+            // entirely and persist secrets to an encrypted file store; the
+            // user will need to log in again and re-enter any
+            // bring-your-own API keys, but launches will be prompt-free.
+            if matches!(ChannelState::channel(), warp_core::channel::Channel::Oss) {
+                warpui_extras::secure_storage::register_with_fallback(&data_domain, warp_core::paths::state_dir(), ctx)
+            } else {
+                warpui_extras::secure_storage::register(&data_domain, ctx);
+            }
         } else {
             warpui_extras::secure_storage::register(&data_domain, ctx);
         }
@@ -1746,6 +1759,7 @@ pub(crate) fn initialize_app(
     });
     ctx.add_singleton_model(move |_| RestoredAgentConversations::new(multi_agent_conversations));
     ctx.add_singleton_model(|_| CLIAgentSessionsModel::new());
+    ctx.add_singleton_model(|_| agent_swarm::SwarmCoordinator::new());
     // ActiveAgentViewsModel is used to track active agent conversations and notify listeners when they change.
     ctx.add_singleton_model(|_| ActiveAgentViewsModel::new());
     ctx.add_singleton_model(AgentNotificationsModel::new);
@@ -1816,6 +1830,16 @@ pub(crate) fn initialize_app(
     // FileMCPWatcher must be registered before FileBasedMCPManager, which subscribes to it.
     ctx.add_singleton_model(FileMCPWatcher::new);
     ctx.add_singleton_model(FileBasedMCPManager::new);
+
+    // Inject any servers bundled with the Warp binary (e.g. warp-browser-mcp)
+    // before the manager is constructed. The merge is gated by env var until a
+    // settings UI lands; see `app/src/ai/mcp/builtin.rs`.
+    let mut persisted_mcp_server_installations = persisted_mcp_server_installations;
+    let mut mcp_servers_to_restore = mcp_servers_to_restore;
+    crate::ai::mcp::builtin::merge_builtin_servers(
+        &mut persisted_mcp_server_installations,
+        &mut mcp_servers_to_restore,
+    );
 
     // TemplatableMCPServerManager must be registered after UpdateManager and MCPServerManager so it can migrate legacy MCPs on start up
     // It should also be registered after FileBasedMCPManager so it can receive file-based server updates.
@@ -2437,7 +2461,12 @@ fn launch(ctx: &mut warpui::AppContext, app_state: Option<AppState>, launch_mode
 
     // For now, we only specify application-level fallback fonts on web.
     #[cfg(target_family = "wasm")]
-    ctx.set_fallback_font_fn(font_fallback::fallback_font_fn);
+    {
+        ctx.set_fallback_font_fn(font_fallback::fallback_font_fn);
+        for &ch in font_fallback::HACK_NERD_PREWARM_CHARS {
+            ctx.request_fallback_font_for_char(ch);
+        }
+    }
 
     match launch_mode {
         LaunchMode::App { .. } | LaunchMode::Test { .. } => {

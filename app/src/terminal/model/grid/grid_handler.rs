@@ -358,6 +358,7 @@ pub struct GridHandler {
     pub(crate) flat_storage: FlatStorage,
 
     finished: bool,
+    grid_settled: bool,
 
     ansi_handler_state: ansi_handler::State,
 
@@ -427,6 +428,7 @@ impl GridHandler {
             grid,
             flat_storage: FlatStorage::new(size_info.columns(), Some(max_scroll_limit), None),
             finished: false,
+            grid_settled: false,
             ansi_handler_state,
             displayed_output: None,
             filter_state: None,
@@ -501,6 +503,14 @@ impl GridHandler {
             supports_emoji_presentation_selector;
     }
 
+    pub fn is_grid_settled(&self) -> bool {
+        self.grid_settled
+    }
+
+    pub fn set_grid_settled(&mut self, grid_settled: bool) {
+        self.grid_settled = grid_settled;
+    }
+
     /// Splits the [`GridHandler`] into two at the specified Grid row.
     ///
     /// The top grid contains all rows up to but not including the split row.
@@ -556,6 +566,7 @@ impl GridHandler {
             grid,
             flat_storage: FlatStorage::new(self.columns(), self.flat_storage.max_rows(), None),
             finished: self.finished,
+            grid_settled: self.grid_settled,
             ansi_handler_state,
             displayed_output: None,
             filter_state: None,

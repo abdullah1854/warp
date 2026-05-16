@@ -4298,6 +4298,17 @@ impl AppContext {
             cache.set_fallback_font_fn(Box::new(f));
         });
     }
+
+    /// Adds a fallback-font request for the given character so it can be preloaded
+    /// when the fallback font family is first used.
+    pub fn request_fallback_font_for_char(&mut self, ch: char) {
+        fonts::Cache::handle(self).update(self, |cache, _| {
+            cache.request_fallback_font_for_char(
+                ch,
+                RequestedFallbackFontSource::GlyphForChar((fonts::FontId::default(), ch)),
+            );
+        });
+    }
 }
 
 impl UpdateModel for AppContext {

@@ -1,3 +1,4 @@
+pub(crate) mod codex_output;
 pub mod event;
 pub mod listener;
 #[cfg(not(target_family = "wasm"))]

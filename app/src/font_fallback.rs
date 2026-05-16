@@ -103,6 +103,9 @@ lazy_static! {
     };
 }
 
+pub const HACK_NERD_PREWARM_CHARS: &[char] =
+    &['\u{E000}', '\u{E0A0}', '\u{E200}', '\u{E700}', '\u{F000}'];
+
 pub fn fallback_font_fn(ch: char) -> Option<ExternalFontFamily> {
     match ch {
         '\u{007F}'..='\u{007F}'

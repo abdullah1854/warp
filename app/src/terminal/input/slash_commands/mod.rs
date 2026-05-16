@@ -1072,6 +1072,23 @@ impl Input {
                     self.submit_queued_prompt(prompt, ctx);
                 }
             }
+            _ if command.name == commands::SWARM.name => {
+                if !FeatureFlag::AgentMode.is_enabled() {
+                    show_error_toast("Agent Swarm is not available".to_owned(), ctx);
+                    return true;
+                }
+
+                let Some(task) = argument
+                    .map(|task| task.trim())
+                    .filter(|task| !task.is_empty())
+                    .map(ToOwned::to_owned)
+                else {
+                    show_error_toast("/swarm requires a task argument".to_owned(), ctx);
+                    return true;
+                };
+
+                ctx.dispatch_typed_action(&WorkspaceAction::StartAgentSwarm { task });
+            }
             open_repo if command.name == commands::OPEN_REPO.name => {
                 if !FeatureFlag::InlineRepoMenu.is_enabled() {
                     return false;
