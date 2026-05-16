@@ -5,8 +5,8 @@
 use warp_core::{features::FeatureFlag, ui::theme::color::internal_colors};
 use warpui::{
     elements::{
-        Container, CornerRadius, Flex, MainAxisAlignment, MainAxisSize, ParentElement, Radius,
-        Shrinkable, Wrap,
+        Border, Container, CornerRadius, Flex, MainAxisAlignment, MainAxisSize, ParentElement,
+        Radius, Shrinkable, Wrap,
     },
     fonts::{Properties, Style, Weight},
     ui_components::{
@@ -17,6 +17,7 @@ use warpui::{
 };
 
 use crate::ai::blocklist::block::view_impl::common::UserQueryProps;
+use crate::ai::blocklist::view_util::ai_brand_color;
 use crate::ai::blocklist::AttachmentType;
 use crate::appearance::Appearance;
 use crate::{
@@ -109,16 +110,29 @@ pub(crate) fn render_query(
     );
 
     let appearance = Appearance::as_ref(app);
+    let theme = appearance.theme();
     let mut query = Flex::column().with_child(text_element.finish());
 
     if FeatureFlag::ImageAsContext.is_enabled() {
         query = query.with_child(render_attachments(attachments, appearance));
     }
 
+    // OSS edition: wrap user message in a subtle bubble with a left accent bar so it
+    // is visually distinct from AI responses.
+    let bubble = Container::new(query.finish())
+        .with_background(theme.surface_2())
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
+        .with_padding_top(10.)
+        .with_padding_bottom(10.)
+        .with_padding_left(12.)
+        .with_padding_right(12.)
+        .with_border(Border::left(3.).with_border_fill(ai_brand_color(theme)))
+        .finish();
+
     Flex::row()
         .with_cross_axis_alignment(warpui::elements::CrossAxisAlignment::Start)
         .with_child(avatar)
-        .with_child(Shrinkable::new(1., query.finish()).finish())
+        .with_child(Shrinkable::new(1., bubble).finish())
         .finish()
 }
 

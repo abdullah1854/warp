@@ -360,6 +360,12 @@ pub(super) fn render(props: Props, app: &AppContext) -> Box<dyn Element> {
                                 },
                                 app,
                             );
+                            // OSS edition: prepend a small "Agent" marker before the first
+                            // AI text section so the AI reply is clearly demarcated from the
+                            // user message bubble above.
+                            if !has_rendered_first_text_section {
+                                output_items.add_child(render_agent_label(app));
+                            }
                             output_items.add_child(
                                 text_sections.with_agent_output_item_spacing(app).finish(),
                             );
@@ -1201,6 +1207,44 @@ pub(super) fn render(props: Props, app: &AppContext) -> Box<dyn Element> {
     }
 
     output_items.finish()
+}
+
+/// OSS edition: small "Agent" label rendered once at the top of an AI response, so the user
+/// can clearly tell where the AI's reply begins (as a counterpart to the user-message bubble).
+fn render_agent_label(app: &AppContext) -> Box<dyn Element> {
+    let appearance = Appearance::as_ref(app);
+    let theme = appearance.theme();
+    let accent = crate::ai::blocklist::view_util::ai_brand_color(theme);
+    let icon_dim = appearance.ui_font_size();
+    let icon = ConstrainedBox::new(
+        Icon::AgentMode
+            .to_warpui_icon(warp_core::ui::theme::Fill::Solid(accent))
+            .finish(),
+    )
+    .with_width(icon_dim)
+    .with_height(icon_dim)
+    .finish();
+    let label = Text::new(
+        "Agent".to_string(),
+        appearance.ui_font_family(),
+        appearance.ui_font_size(),
+    )
+    .with_color(accent.into())
+    .finish();
+    Container::new(
+        Flex::row()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_main_axis_size(MainAxisSize::Min)
+            .with_child(icon)
+            .with_child(
+                Container::new(label)
+                    .with_margin_left(6.)
+                    .finish(),
+            )
+            .finish(),
+    )
+    .with_margin_bottom(6.)
+    .finish()
 }
 
 fn should_render_stopped_output(props: Props, app: &AppContext) -> bool {
